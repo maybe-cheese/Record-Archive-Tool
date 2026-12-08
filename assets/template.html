@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Record archive tool</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj4KICA8cmVjdCB4PSI4IiB5PSI4IiB3aWR0aD0iODQiIGhlaWdodD0iODQiIHJ4PSIxOSIgZmlsbD0iIzI5M0I1MCIvPgogIDxyZWN0IHg9IjIxIiB5PSIyMiIgd2lkdGg9IjU4IiBoZWlnaHQ9IjE2IiByeD0iNCIgZmlsbD0iIzkwQjhEQyIvPgogIDxyZWN0IHg9IjIxIiB5PSI0MiIgd2lkdGg9IjU4IiBoZWlnaHQ9IjE2IiByeD0iNCIgZmlsbD0iI0JERDVFQSIvPgogIDxyZWN0IHg9IjIxIiB5PSI2MiIgd2lkdGg9IjU4IiBoZWlnaHQ9IjE2IiByeD0iNCIgZmlsbD0iI0UyRURGNyIvPgogIDxnIGZpbGw9IiMyOTNCNTAiPjxjaXJjbGUgY3g9IjMwIiBjeT0iMzAiIHI9IjMiLz48Y2lyY2xlIGN4PSIzMCIgY3k9IjUwIiByPSIzIi8+PGNpcmNsZSBjeD0iMzAiIGN5PSI3MCIgcj0iMyIvPjwvZz4KICA8cGF0aCBkPSJNNDAgMzBINjkgTTQwIDUwSDY5IE00MCA3MEg2OSIgc3Ryb2tlPSIjNTI3RUE4IiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgZmlsbD0ibm9uZSIvPgo8L3N2Zz4K">
+    
+    <style>
+__CSS_PLACEHOLDER__
+    </style>
+</head>
+<body class="min-h-screen" onclick="closeAllPopups(event)">
+    <div id="archive-main" inert>
+        
+        <!-- 상단 컨트롤 영역 -->
+        <div class="archive-controls border-b">
+        <div class="archive-heading">
+            <h1 class="flex items-center gap-2 flex-wrap">
+                Record archive tool
+                <span id="totalCount" class="text-sm font-normal text-gray-500"></span>
+            </h1>
+            <button id="themeToggle" type="button" onclick="toggleTheme()" aria-pressed="false">다크 모드</button>
+        </div>
+        <div>
+            <div class="flex flex-wrap gap-2 items-center">
+                <!-- 제목 한글 필터 -->
+                <select id="koreanTitleFilter" aria-label="제목 한글 필터" onchange="triggerSearch()"
+                    class="px-2.5 py-1.5 border rounded-lg text-xs font-medium bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <option value="all">제목: 전체</option>
+                    <option value="include">한글 포함</option>
+                    <option value="exclude">한글 제외</option>
+                    <option value="cv">한글 제목 사용 스트리머 (전체 기록)</option>
+                </select>
+                <!-- AND / OR 토글 버튼 -->
+                <button id="searchModeBtn" onclick="toggleSearchMode()" 
+                    class="px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 border border-blue-500 bg-blue-50 text-blue-600">
+                    <span id="modeText">AND (모두 포함)</span>
+                </button>
+
+                <input type="text" id="globalSearch" aria-label="전체 검색" placeholder="전체 검색 (제목/스트리머/출처)..." 
+                    class="px-3 py-1.5 border rounded-lg text-sm w-72 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    onkeypress="if(event.key==='Enter') triggerSearch()">
+                <button onclick="triggerSearch()" class="bg-blue-600 hover:bg-blue-700 text-white text-xs px-4 py-2 rounded-lg font-medium">
+                    검색
+                </button>
+                <button onclick="resetAllFilters()" class="bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs px-3 py-2 rounded-lg font-medium border">
+                    초기화
+                </button>
+            </div>
+        </div>
+
+            <div id="favoriteBar" class="favorite-bar hidden">
+                <strong>★ 스트리머 즐겨찾기</strong>
+                <select id="favoriteFilter" aria-label="즐겨찾기 스트리머 필터" disabled>
+                    <option value="">전체 스트리머</option>
+                </select>
+                <button id="favoriteSave" type="button" disabled>저장</button>
+                <span id="favoriteHint">저장 시 또는 프로그램 재실행 시 HTML의 즐겨찾기가 갱신됩니다.</span>
+                <span id="favoriteStatus" role="status" aria-live="polite"></span>
+            </div>
+            <p id="telegramPreparation" class="mt-2 text-right text-xs text-gray-500">웹 미리보기는 K 버전으로 연결됩니다. 같은 브라우저에서 <a href="https://web.telegram.org/k/" target="_blank" rel="noopener noreferrer" class="text-sky-600 underline">Telegram Web K</a>에 로그인하고 해당 채널에 가입 및 입장한 뒤 이용하세요.</p>
+        </div>
+
+        <!-- 테이블 영역 -->
+        <div class="table-shell">
+            <table class="min-w-full divide-y divide-gray-200" id="archiveTable">
+                <thead class="bg-gray-100 select-none">
+                    <tr>
+                        <th id="favoriteColumn" class="favorite-cell hidden" scope="col" aria-label="스트리머 즐겨찾기" title="스트리머 즐겨찾기">★</th>
+                        <th class="actor-column px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase tracking-wider relative">
+                            <button type="button" class="flex items-center justify-between cursor-pointer" aria-expanded="false" aria-controls="popup-seongwu" onclick="togglePopup(event, 'seongwu')">
+                                <span>스트리머</span>
+                                <span class="text-gray-400 hover:text-blue-600 text-xs">▼</span>
+                            </button>
+                            <div id="popup-seongwu" class="excel-popup" onclick="event.stopPropagation()">
+                                <div class="flex flex-col gap-2">
+                                    <button onclick="sortTable('sw', 'asc')" class="text-left text-xs p-1.5 hover:bg-gray-100 rounded">🔤 오름차순 정렬</button>
+                                    <button onclick="sortTable('sw', 'desc')" class="text-left text-xs p-1.5 hover:bg-gray-100 rounded">🔤 내림차순 정렬</button>
+                                    <hr>
+                                    <input type="text" id="search-seongwu" placeholder="스트리머 이름 검색..." class="p-1 text-xs border rounded w-full" onkeyup="filterCheckboxes('seongwu')">
+                                    <div class="max-h-48 overflow-y-auto border p-1 text-xs flex flex-col gap-1" id="list-seongwu"></div>
+                                    <div class="flex justify-end gap-1 mt-1">
+                                        <button onclick="triggerSearch(); closeAllPopups();" class="bg-blue-600 text-white text-xs px-3 py-1 rounded font-medium">적용</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </th>
+
+                        <th class="date-column px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase tracking-wider relative">
+                            <button type="button" class="flex items-center justify-between cursor-pointer" aria-expanded="false" aria-controls="popup-date" onclick="togglePopup(event, 'date')">
+                                <span>방송 날짜</span>
+                                <span class="text-gray-400 hover:text-blue-600 text-xs">▼</span>
+                            </button>
+                            <div id="popup-date" class="excel-popup" onclick="event.stopPropagation()">
+                                <div class="flex flex-col gap-2">
+                                    <button onclick="sortTable('dt', 'asc')" class="text-left text-xs p-1.5 hover:bg-gray-100 rounded">📅 오래된순 정렬</button>
+                                    <button onclick="sortTable('dt', 'desc')" class="text-left text-xs p-1.5 hover:bg-gray-100 rounded">📅 최신순 정렬</button>
+                                    <hr>
+                                    <div class="date-range">
+                                        <strong>날짜 범위</strong>
+                                        <label for="date-start">시작 날짜</label><input type="date" id="date-start" class="border rounded">
+                                        <label for="date-end">종료 날짜</label><input type="date" id="date-end" class="border rounded">
+                                        <div class="date-presets">
+                                            <button type="button" onclick="setRecentDates(7)">최근 7일</button>
+                                            <button type="button" onclick="setRecentDates(30)">30일</button>
+                                            <button type="button" onclick="setRecentDates(90)">90일</button>
+                                            <button type="button" onclick="clearDateRange()">범위 해제</button>
+                                        </div>
+                                        <p id="date-range-status" role="status" class="text-xs"></p>
+                                    </div>
+                                    <hr>
+                                    <input type="text" id="search-date" placeholder="방송 날짜 검색..." class="p-1 text-xs border rounded w-full" onkeyup="filterCheckboxes('date')">
+                                    <div class="max-h-48 overflow-y-auto border p-1 text-xs flex flex-col gap-1" id="list-date"></div>
+                                    <div class="flex justify-end gap-1 mt-1">
+                                        <button onclick="applyDateRange()" class="bg-blue-600 text-white text-xs px-3 py-1 rounded font-medium">적용</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </th>
+
+                        <th class="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase tracking-wider">제목</th>
+
+                        <th class="source-column px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase tracking-wider relative">
+                            <button type="button" class="flex items-center justify-between cursor-pointer" aria-expanded="false" aria-controls="popup-source" onclick="togglePopup(event, 'source')">
+                                <span>출처</span>
+                                <span class="text-gray-400 hover:text-blue-600 text-xs">▼</span>
+                            </button>
+                            <div id="popup-source" class="excel-popup" onclick="event.stopPropagation()">
+                                <div class="flex flex-col gap-2">
+                                    <button onclick="sortTable('sc', 'asc')" class="text-left text-xs p-1.5 hover:bg-gray-100 rounded">🔤 오름차순 정렬</button>
+                                    <button onclick="sortTable('sc', 'desc')" class="text-left text-xs p-1.5 hover:bg-gray-100 rounded">🔤 내림차순 정렬</button>
+                                    <hr>
+                                    <input type="text" id="search-source" placeholder="출처 검색..." class="p-1 text-xs border rounded w-full" onkeyup="filterCheckboxes('source')">
+                                    <div class="max-h-48 overflow-y-auto border p-1 text-xs flex flex-col gap-1" id="list-source"></div>
+                                    <div class="flex justify-end gap-1 mt-1">
+                                        <button onclick="triggerSearch(); closeAllPopups();" class="bg-blue-600 text-white text-xs px-3 py-1 rounded font-medium">적용</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </th>
+
+                        <th class="preview-column px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase tracking-wider">미리보기</th>
+
+                        <th class="download-column px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase tracking-wider relative">
+                            <button type="button" class="flex items-center justify-between cursor-pointer" aria-expanded="false" aria-controls="popup-link" onclick="togglePopup(event, 'link')">
+                                <span>다운로드</span>
+                                <span class="text-gray-400 hover:text-blue-600 text-xs">▼</span>
+                            </button>
+                            <div id="popup-link" class="excel-popup" onclick="event.stopPropagation()">
+                                <div class="flex flex-col gap-2">
+                                    <div class="text-xs font-semibold text-gray-700">링크 유무 필터</div>
+                                    <div class="border p-1.5 text-xs flex flex-col gap-1.5 rounded">
+                                        <label class="flex items-center gap-1.5 cursor-pointer">
+                                            <input type="checkbox" id="chk-has-link" checked>
+                                            <span>링크 있음 (다운로드 가능)</span>
+                                        </label>
+                                        <label class="flex items-center gap-1.5 cursor-pointer">
+                                            <input type="checkbox" id="chk-no-link" checked>
+                                            <span>링크 없음</span>
+                                        </label>
+                                    </div>
+                                    <div class="flex justify-end gap-1 mt-1">
+                                        <button onclick="triggerSearch(); closeAllPopups();" class="bg-blue-600 text-white text-xs px-3 py-1 rounded font-medium">적용</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </th>
+                    </tr>
+                </thead>
+                <tbody class="bg-white divide-y divide-gray-200" id="tableBody"></tbody>
+            </table>
+        </div>
+        
+        <div id="loadStatus" class="text-center text-xs text-gray-500 py-4 font-medium">
+            데이터를 불러오는 중...
+        </div>
+    </div>
+
+    <!-- 모달 팝업 구조 -->
+    <div id="downloadModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 hidden" onclick="closeModal(event)">
+        <div class="bg-white rounded-xl shadow-2xl p-6 w-full max-w-2xl max-h-[80vh] flex flex-col" onclick="event.stopPropagation()">
+            <div class="flex justify-between items-center pb-3 border-b mb-4">
+                <h3 id="modalTitle" class="text-lg font-bold text-gray-800 break-all">MEGA 다운로드</h3>
+                <button aria-label="닫기" onclick="closeModal()" class="text-gray-400 hover:text-gray-600 text-xl font-bold px-2">×</button>
+            </div>
+            <div class="modal-broadcast"><p id="modalTitleBroadcast" class="modal-broadcast-title"></p><p id="modalTitleDetails" class="text-xs text-gray-500"></p></div>
+            <div id="modalLinkContainer" class="overflow-y-auto flex-1 flex flex-col gap-2 p-1"></div>
+            <div class="modal-footer flex justify-end pt-3 border-t mt-4">
+                <p id="megaHistoryStatus" class="modal-history-status hidden" role="status" aria-live="polite"></p>
+                <button onclick="closeModal()" class="neutral-button">닫기</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Telegram 미리보기 링크 목록 -->
+    <div id="telegramModal" role="dialog" aria-modal="true" aria-labelledby="telegramTitle" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 hidden" onclick="closeTelegramModal(event)">
+        <div class="bg-white rounded-xl shadow-2xl p-6 w-full max-w-2xl max-h-[80vh] flex flex-col" onclick="event.stopPropagation()">
+            <div class="flex justify-between items-center pb-3 border-b mb-4">
+                <h3 id="telegramTitle" class="text-lg font-bold text-gray-800 break-all">Telegram 미리보기</h3>
+                <button aria-label="닫기" onclick="closeTelegramModal()" class="text-gray-400 hover:text-gray-600 text-xl font-bold px-2">×</button>
+            </div>
+            <div class="modal-broadcast"><p id="telegramTitleBroadcast" class="modal-broadcast-title"></p><p id="telegramTitleDetails" class="text-xs text-gray-500"></p></div>
+            <div id="telegramLinkContainer" class="overflow-y-auto flex-1 flex flex-col gap-2 p-1"></div>
+            <p class="text-xs text-gray-500 modal-telegram-note">웹에서 열기는 Telegram Web K로 연결됩니다. 게시물이 열리지 않으면 앱에서 열기를 이용하세요.</p>
+            <div class="modal-footer flex justify-end pt-3 border-t mt-4">
+                <p id="telegramHistoryStatus" class="modal-history-status hidden" role="status" aria-live="polite"></p>
+                <button onclick="closeTelegramModal()" class="neutral-button">닫기</button>
+            </div>
+        </div>
+    </div>
+
+    <script id="favorite-snapshot" type="application/json">__FAVORITE_SNAPSHOT__</script>
+    <script id="archive-data" type="application/octet-stream">__DATA_GZIP_BASE64_PLACEHOLDER__</script>
+    <script>
+__JS_PLACEHOLDER__
+    </script>
+</body>
+</html>

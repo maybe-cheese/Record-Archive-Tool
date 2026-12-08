@@ -1,0 +1,99 @@
+[
+  {
+    "sw": "성우 A",
+    "dt": "2026-11-24 00:00:00",
+    "tt": "한글 제목 <테스트>",
+    "sc": "YouTube",
+    "sz": "1.50 MB",
+    "lk": [
+      {
+        "url": "https://mega.nz/file/a#testkey",
+        "ext": "MP4",
+        "size": "1.00 MB"
+      },
+      {
+        "url": "https://mega.nz/file/b#testkey",
+        "ext": "M4A",
+        "size": "512.00 KB"
+      }
+    ],
+    "hl": true
+  },
+  {
+    "sw": "성우 B",
+    "dt": "2026-11-25 00:00:00",
+    "tt": "fallback",
+    "sc": "Platform",
+    "sz": "3.00 MB",
+    "lk": [],
+    "hl": false
+  },
+  {
+    "sw": "",
+    "dt": "",
+    "tt": "",
+    "sc": "",
+    "sz": "",
+    "lk": [],
+    "hl": false
+  },
+  {
+    "sw": "",
+    "dt": "2026-11-26 00:00:00",
+    "tt": "__JS_PLACEHOLDER__ </script>",
+    "sc": "",
+    "sz": "256 B",
+    "lk": [
+      {
+        "url": "https://mega.nz/file/c#testkey",
+        "ext": "파일",
+        "size": ""
+      },
+      {
+        "url": "https://mega.nz/file/d#testkey",
+        "ext": "ZIP",
+        "size": "256 B"
+      }
+    ],
+    "hl": true
+  },
+  {
+    "sw": "성우 C",
+    "dt": "2026-11-27 00:00:00",
+    "tt": "no link",
+    "sc": "Platform",
+    "sz": "4.00 MB",
+    "lk": [],
+    "hl": false
+  },
+  {
+    "sw": "성우 D",
+    "dt": "2026-11-28 00:00:00",
+    "tt": "partial",
+    "sc": "Platform",
+    "sz": "1.00 KB",
+    "lk": [
+      {
+        "url": "https://mega.nz/file/e#testkey",
+        "ext": "",
+        "size": "1.00 KB"
+      }
+    ],
+    "hl": true
+  },
+  {
+    "sw": "성우 E",
+    "dt": "2026-11-29 00:00:00",
+    "tt": "zero",
+    "sc": "Platform",
+    "sz": "0.00 MB",
+    "lk": [
+      {
+        "url": "https://mega.nz/file/f#testkey",
+        "ext": "파일",
+        "size": ""
+      }
+    ],
+    "hl": true
+  }
+]
