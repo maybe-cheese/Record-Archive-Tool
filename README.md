@@ -4,8 +4,8 @@ Rust 기반의 Windows용 포터블 프로그램이며, 생성된 HTML은 모바
 
 > [!NOTE]
 > 모든 XLSX 파일을 지원하는 것은 아니며, 프로그램에서 요구하는 데이터 구조를 갖춘 XLSX 파일만 변환할 수 있습니다.  
-> XLSX 필요 헤더: Stream_Cv, Stream_Date, Stream_title, Stream_Planform, Stream_MEGALinks, Stream_MovieSize, Stream_m4aSize, Stream_telegram_Link  
-`첫 번째 시트의 첫 번째 행에 필수 헤더가 있어야 하며, 링크 데이터도 지정된 형식을 충족해야 합니다.`
+> XLSX 필요 헤더: `Stream_Cv`, `Stream_Date`, `Stream_title`, `Stream_Planform`, `Stream_MEGALinks`, `Stream_MovieSize`, `Stream_m4aSize`, `Stream_telegram_Link`  
+첫 번째 시트의 첫 번째 행에 필수 헤더가 있어야 하며, 링크 데이터도 지정된 형식을 충족해야 합니다.
 
 ## 다운로드
 [GitHub Releases](https://github.com/maybe-cheese/Record-Archive-Tool/releases)에서 최신 버전을 다운로드할 수 있습니다.  
