@@ -12,6 +12,8 @@ mod paths;
 mod comparison;
 #[cfg(windows)]
 mod gui;
+#[cfg(any(windows, test))]
+mod update_check;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use flate2::{write::GzEncoder, Compression};
 use calamine::{open_workbook, Data, Reader, Xlsx};

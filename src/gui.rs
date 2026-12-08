@@ -1,6 +1,7 @@
 //! Windows dashboard, conversion worker and loopback session.
 use crate::{archive_server::Session, manager::{self, Config, Generated}, output_path};
 use eframe::egui;
+use crate::update_check::{Check, RELEASES};
 use std::{collections::BTreeSet, path::{Path, PathBuf}, sync::mpsc::{self, Receiver, TryRecvError}, time::{Duration, Instant}};
 
 type JobResult = Result<Generated, String>;
@@ -404,6 +405,7 @@ struct ManagerApp {
     html_edit: String,
     data_edit: String,
     startup_failed: bool,
+    update_check: Check,
     job: Option<Receiver<JobResult>>,
     note: String,
     error: Option<String>,
@@ -445,6 +447,7 @@ impl ManagerApp {
             html_edit: path_text(config.output.as_deref()),
             data_edit: path_text(manager::data_dir().ok().as_deref()),
             startup_failed: config_error.is_some(),
+            update_check: Check::NotStarted,
             config,
             job: None,
             note: String::new(),
@@ -474,6 +477,7 @@ impl ManagerApp {
             last_normal_size,
         };
         if !app.startup_failed {
+            app.update_check.start(app.config.check_updates, ctx);
             if let Some(path) = initial { app.select(path, ctx); }
             else { app.prepare(ctx); }
         }
@@ -590,6 +594,24 @@ impl ManagerApp {
                 }
             });
             muted(ui, "저장 위치 변경 시 DB와 작업 로그를 복제합니다.");
+        });
+        section(ui, |ui| {
+            section_title(ui, "업데이트");
+            ui.separator();
+            if ui.checkbox(&mut self.config.check_updates, "프로그램 시작 시 최신 버전 확인").changed() {
+                self.save();
+                if self.config_error.is_none() { self.update_check.start(self.config.check_updates, &ctx); }
+                else { self.config.check_updates = !self.config.check_updates; }
+            }
+            muted(ui, "GitHub에서 최신 정식 릴리스 버전을 확인합니다.");
+            ui.horizontal(|ui| {
+                muted(ui, format!("현재 버전: v{}", env!("CARGO_PKG_VERSION")));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("릴리스 페이지").clicked() {
+                        if let Err(e) = open::that(RELEASES) { self.settings_error = Some(format!("릴리스 페이지 열기 실패: {e}")); }
+                    }
+                });
+            });
         });
         section(ui, |ui| {
             section_title(ui, "프로그램 정보");
@@ -829,6 +851,7 @@ impl ManagerApp {
         match result {
             Ok(Some(config)) => {
                 self.config = config;
+                self.update_check.start(self.config.check_updates, ctx);
                 self.data_edit = path_text(manager::data_dir().ok().as_deref());
                 self.favorites = FavoritePage::default();
                 self.history_refresh = None; self.history_rows.clear(); self.history_page = 0;
@@ -1220,6 +1243,7 @@ impl eframe::App for ManagerApp {
         }
         self.retired_sessions.retain(Session::alive);
         self.poll();
+        self.update_check.poll();
         self.sync_export();
         if let Some(size) = ctx.input(|i| {
             let v = i.viewport();
@@ -1247,6 +1271,19 @@ impl eframe::App for ManagerApp {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     muted(ui, format!("v{}", env!("CARGO_PKG_VERSION")));
+                    if self.config.check_updates && !matches!(&self.update_check, Check::NotStarted) {
+                        muted(ui, "│");
+                        match &self.update_check {
+                            Check::Checking(..) => muted(ui, "최신 버전 확인 중..."),
+                            Check::Current => { ui.label(egui::RichText::new("현재 최신 버전입니다.").size(12.0).color(success_color(ctx))); }
+                            Check::New(tag) => {
+                                ui.hyperlink_to(egui::RichText::new(format!("신규 버전 {tag} 출시 ↗")).size(12.0),
+                                    format!("https://github.com/maybe-cheese/Record-Archive-Tool/releases/tag/{tag}"));
+                            }
+                            Check::Failed => muted(ui, "버전 확인 실패"),
+                            Check::NotStarted => {}
+                        }
+                    }
                     if self.job.is_some() { ui.spinner(); muted(ui, "변환 중"); }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         muted(ui, "Developed by MaybeCheese");

@@ -17,10 +17,10 @@ pub struct Generated { pub input: PathBuf, pub output: PathBuf, pub source_stamp
 #[serde(default)]
 pub struct Config {
     #[serde(skip_serializing)] pub input: Option<PathBuf>, #[serde(skip)] pub output: Option<PathBuf>, pub generated: Option<Generated>, pub dark_mode: bool,
-    pub remember_window_size: bool, pub window_size: Option<[f32; 2]>,
+    pub remember_window_size: bool, pub check_updates: bool, pub window_size: Option<[f32; 2]>,
 }
 impl Default for Config {
-    fn default() -> Self { Self { input: None, output: None, generated: None, dark_mode: false, remember_window_size: true, window_size: None } }
+    fn default() -> Self { Self { input: None, output: None, generated: None, dark_mode: false, remember_window_size: true, check_updates: true, window_size: None } }
 }
 impl Config {
     #[cfg(any(windows, test))]
@@ -147,7 +147,7 @@ fn load_config_at(dir: &Path) -> Result<Config, Box<dyn Error>> {
 }
 fn save_config_at(dir: &Path, config: &Config) -> Result<(), Box<dyn Error>> {
     let db = settings_connection(dir)?;
-    db.execute("INSERT INTO app_settings(id,config_json) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET config_json=json_set(json_remove(app_settings.config_json, '$.input', '$.output'), '$.generated', json(excluded.config_json -> '$.generated'), '$.dark_mode', json(excluded.config_json -> '$.dark_mode'), '$.remember_window_size', json(excluded.config_json -> '$.remember_window_size'), '$.window_size', json(excluded.config_json -> '$.window_size'))", [serde_json::to_string(config)?])?;
+    db.execute("INSERT INTO app_settings(id,config_json) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET config_json=json_set(json_remove(app_settings.config_json, '$.input', '$.output'), '$.generated', json(excluded.config_json -> '$.generated'), '$.dark_mode', json(excluded.config_json -> '$.dark_mode'), '$.remember_window_size', json(excluded.config_json -> '$.remember_window_size'), '$.window_size', json(excluded.config_json -> '$.window_size'), '$.check_updates', json(excluded.config_json -> '$.check_updates'))", [serde_json::to_string(config)?])?;
     Ok(())
 }
 // Read-only validation before switching to an existing DB. Never initialize an unrelated file.
@@ -285,14 +285,14 @@ mod tests {
     #[test] fn sqlite_settings_omit_active_paths_and_preserve_user_data() {
         let dir = tempfile::tempdir().unwrap();
         let initial = load_config_at(dir.path()).unwrap();
-        assert!(initial.input.is_none() && initial.generated.is_none() && !initial.dark_mode);
+        assert!(initial.input.is_none() && initial.generated.is_none() && !initial.dark_mode && initial.check_updates);
         let files: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(files, vec![std::ffi::OsString::from("user_data.db")]);
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/strict_sample.xlsx");
         let input = dir.path().join("test.xlsx");
         fs::copy(source, &input).unwrap();
         let generated = generate(&input, false, false).unwrap();
-        let config = Config { input:Some(input), output:Some(generated.output.clone()), generated:Some(generated), dark_mode:true, remember_window_size:true, window_size:Some([1000.0, 800.0]) };
+        let config = Config { input:Some(input), output:Some(generated.output.clone()), generated:Some(generated), dark_mode:true, remember_window_size:true, check_updates:false, window_size:Some([1000.0, 800.0]) };
         let db = settings_connection(dir.path()).unwrap();
         crate::favorites::set(&db,"actor",true).unwrap();
         crate::history::record(&db,"mega:file:x").unwrap();
@@ -380,7 +380,7 @@ mod tests {
     }
     #[test] fn window_size_defaults_and_validation() {
         let mut c: Config = serde_json::from_str(r#"{"dark_mode":true}"#).unwrap();
-        assert!(c.remember_window_size);
+        assert!(c.remember_window_size && c.check_updates);
         assert_eq!(c.initial_window_size(), [900.0, 740.0]);
         c.window_size = Some([1100.0, 800.0]);
         assert_eq!(c.initial_window_size(), [1100.0, 800.0]);
