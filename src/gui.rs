@@ -989,6 +989,39 @@ fn primary_fill(ctx: &egui::Context) -> egui::Color32 { read_temp_color(ctx, "gu
 fn primary_stroke(ctx: &egui::Context) -> egui::Color32 { read_temp_color(ctx, "gui-primary-stroke", rgb(116,155,188)) }
 fn nav_selected(ctx: &egui::Context) -> egui::Color32 { read_temp_color(ctx, "gui-nav-selected", rgb(232,237,244)) }
 
+fn update_link_color(dark: bool) -> egui::Color32 {
+    if dark { rgb(96,165,250) } else { rgb(0,85,164) }
+}
+
+fn update_link(ui: &mut egui::Ui, tag: &str) {
+    let color = update_link_color(ui.visuals().dark_mode);
+    let label = format!("신규 버전 {tag} 출시 ↗");
+    // Paint explicitly so the global text-color override cannot mask the update accent.
+    let galley = ui.painter().layout_no_wrap(label.clone(), egui::FontId::proportional(13.0), color);
+    let size = egui::vec2(galley.size().x + 20.0, galley.size().y.max(16.0));
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, ui.is_enabled(), &label));
+    if ui.is_rect_visible(rect) {
+        let center = egui::pos2(rect.left() + 8.0, rect.center().y);
+        let stroke = egui::Stroke::new(1.4_f32, color);
+        ui.painter().circle_stroke(center, 7.0, stroke);
+        let tip = center + egui::vec2(0.0, -4.0);
+        for end in [egui::vec2(-3.0, -0.5), egui::vec2(3.0, -0.5), egui::vec2(0.0, 4.0)] {
+            ui.painter().line_segment([tip, center + end], stroke);
+        }
+        let text_pos = egui::pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0);
+        let underline = if response.hovered() || response.has_focus() { egui::Stroke::new(1.0_f32, color) } else { egui::Stroke::NONE };
+        ui.painter().add(egui::epaint::TextShape::new(text_pos, galley, color).with_underline(underline));
+        if response.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+    }
+    if response.clicked() || response.middle_clicked() {
+        ui.ctx().open_url(egui::OpenUrl {
+            url: format!("https://github.com/maybe-cheese/Record-Archive-Tool/releases/tag/{tag}"),
+            new_tab: true,
+        });
+    }
+}
+
 fn search_edit<'a>(text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {
     egui::TextEdit::singleline(text).hint_text(hint)
         .horizontal_align(egui::Align::Min).vertical_align(egui::Align::Center)
@@ -1277,8 +1310,7 @@ impl eframe::App for ManagerApp {
                             Check::Checking(..) => muted(ui, "최신 버전 확인 중..."),
                             Check::Current => { ui.label(egui::RichText::new("현재 최신 버전입니다.").size(12.0).color(success_color(ctx))); }
                             Check::New(tag) => {
-                                ui.hyperlink_to(egui::RichText::new(format!("신규 버전 {tag} 출시 ↗")).size(12.0),
-                                    format!("https://github.com/maybe-cheese/Record-Archive-Tool/releases/tag/{tag}"));
+                                update_link(ui, tag);
                             }
                             Check::Failed => muted(ui, "버전 확인 실패"),
                             Check::NotStarted => {}
@@ -1428,6 +1460,19 @@ impl eframe::App for ManagerApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_link_uses_theme_accent_and_renders() {
+        let ctx = egui::Context::default();
+        for (dark, expected) in [(false, rgb(0,85,164)), (true, rgb(96,165,250))] {
+            apply_theme(&ctx, dark);
+            assert_eq!(update_link_color(ctx.style().visuals.dark_mode), expected);
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| update_link(ui, "v1.2.0"));
+            });
+            assert!(!output.shapes.is_empty());
+        }
+    }
 
     #[test]
     fn status_colors_follow_theme() {
