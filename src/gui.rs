@@ -158,6 +158,7 @@ mod font_tests {
 }
 
 fn apply_theme(ctx: &egui::Context, dark: bool) {
+    ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = egui::vec2(10.0, 10.0);
     style.spacing.button_padding = egui::vec2(12.0, 8.0);
@@ -1460,6 +1461,33 @@ impl eframe::App for ManagerApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn section_title_survives_system_and_gui_theme_changes() {
+        use egui::Theme::{Dark, Light};
+
+        for initial_dark in [false, true] {
+            for (first, next) in [(Light, Dark), (Dark, Light)] {
+                let ctx = egui::Context::default();
+                ctx.set_fonts(bundled_font_definitions());
+                assert_eq!(ctx.system_theme(), None);
+                for (dark, themes) in [(initial_dark, [first, next]), (!initial_dark, [next, first])] {
+                    apply_theme(&ctx, dark);
+                    for theme in themes {
+                        let input = egui::RawInput { system_theme: Some(theme), ..Default::default() };
+                        let output = ctx.run(input, |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                section_title(ui, "Section");
+                                assert_eq!(ui.visuals().dark_mode, dark);
+                                assert_eq!(ui.spacing().item_spacing, egui::vec2(10.0, 10.0));
+                            });
+                        });
+                        assert!(!output.shapes.is_empty());
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn update_link_uses_theme_accent_and_renders() {
