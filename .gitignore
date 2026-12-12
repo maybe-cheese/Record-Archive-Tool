@@ -5,6 +5,7 @@ target/
 /dist/
 
 # Local development files
+/verification/
 /AGENTS.md
 /HANDOFF.md
 .vscode/
