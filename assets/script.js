@@ -360,6 +360,12 @@ document.addEventListener("DOMContentLoaded", async function() {
             else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
         }
     });
+    const sheet = document.getElementById('optionsSheet');
+    sheet.oncancel = event => { event.preventDefault(); finishSheet(false); };
+    matchMedia('(max-width: 960px)').addEventListener('change', () => {
+        if (sheet.open) finishSheet(false);
+        closeAllPopups();
+    });
     window.addEventListener('resize', closeAllPopups);
     window.addEventListener('scroll', closeAllPopups);
     document.querySelector('.table-shell').addEventListener('scroll', closeAllPopups);
@@ -458,7 +464,7 @@ function setRecentDates(days) {
     start.setDate(start.getDate() - (days - 1));
     document.getElementById('date-start').value = localDateText(start);
     document.getElementById('date-end').value = localDateText(end);
-    applyDateRange();
+    if (!filterDraft) applyDateRange();
 }
 function dateRangeMessage(message, error = false) {
     const status = document.getElementById('date-range-status');
@@ -475,15 +481,89 @@ function applyDateRange() {
     }
     dateStart = start.value; dateEnd = end.value;
     dateRangeMessage(dateStart || dateEnd ? `적용: ${dateStart || '제한 없음'} ~ ${dateEnd || '제한 없음'}` : '');
-    triggerSearch(); closeAllPopups();
+    if (!filterDraft) { triggerSearch(); closeAllPopups(); }
+    return true;
 }
 function clearDateRange() {
     document.getElementById('date-start').value = '';
     document.getElementById('date-end').value = '';
-    applyDateRange();
+    if (!filterDraft) applyDateRange();
+}
+
+let filterDraft = null;
+let currentSort = '';
+
+function openSheet(type) {
+    const sheet = document.getElementById('optionsSheet');
+    const filters = document.getElementById('sheetFilters');
+    const sort = document.getElementById('sortChoice');
+    const filtering = type === 'filter';
+    document.getElementById('sheetTitle').textContent = filtering ? '상세 필터' : '정렬';
+    filters.hidden = !filtering;
+    document.getElementById('clearSheet').hidden = !filtering;
+    sort.hidden = filtering;
+    sort.value = currentSort || 'dt desc';
+    if (filtering) {
+        // Move the existing controls so checkbox lists and handlers have a single owner.
+        const slots = [];
+        for (const [id, label] of [['popup-seongwu','스트리머'], ['popup-date','방송 날짜'],
+            ['popup-source','출처'], ['koreanTitleFilter','한글 제목'], ['popup-link','다운로드 링크']]) {
+            const node = document.getElementById(id);
+            const marker = document.createComment(id);
+            node.before(marker);
+            slots.push({node, marker});
+            const heading = document.createElement('h4');
+            heading.textContent = label;
+            filters.append(heading, node);
+        }
+        const values = [...filters.querySelectorAll('input,select')].map(node =>
+            ({node, value: node.value, checked: node.checked}));
+        filterDraft = {slots, values, status: document.getElementById('date-range-status').textContent};
+        document.getElementById('date-start').value = dateStart;
+        document.getElementById('date-end').value = dateEnd;
+    }
+    sheet.showModal();
+    sheet.scrollTop = 0;
+}
+
+function clearSheetFilters() {
+    for (const {node} of filterDraft.values) {
+        if (node.type === 'checkbox') node.checked = true;
+        else node.value = node.tagName === 'SELECT' ? 'all' : '';
+    }
+    for (const type of ['seongwu','date','source']) filterCheckboxes(type);
+    dateRangeMessage('');
+}
+
+function finishSheet(apply) {
+    const sheet = document.getElementById('optionsSheet');
+    if (!sheet.open) return;
+    if (filterDraft) {
+        if (apply && !applyDateRange()) {
+            document.getElementById('date-range-status').scrollIntoView({block:'center'});
+            return;
+        }
+        if (!apply) {
+            for (const {node, value, checked} of filterDraft.values) {
+                if (node.type === 'checkbox') node.checked = checked;
+                else node.value = value;
+            }
+            dateRangeMessage(filterDraft.status);
+            for (const type of ['seongwu','date','source']) filterCheckboxes(type);
+        }
+        for (const {node, marker} of filterDraft.slots) marker.replaceWith(node);
+        document.getElementById('sheetFilters').replaceChildren();
+        filterDraft = null;
+        sheet.close();
+        if (apply) triggerSearch();
+    } else {
+        sheet.close();
+        if (apply) sortTable(...document.getElementById('sortChoice').value.split(' '));
+    }
 }
 
 function triggerSearch() {
+    if (filterDraft) return;
     let globalKw = document.getElementById('globalSearch').value.toLowerCase().trim();
     const koreanFilter = document.getElementById('koreanTitleFilter').value;
     let selectedSw = new Set(Array.from(document.querySelectorAll('.chk-seongwu:checked')).map(c => c.value));
@@ -534,7 +614,8 @@ function triggerSearch() {
     document.getElementById('tableBody').innerHTML = "";
     renderedCount = 0;
     document.getElementById('totalCount').innerText = `${filteredData.length.toLocaleString()} / ${rawData.length.toLocaleString()}개`;
-    renderNextBatch();
+    if (currentSort) sortTable(...currentSort.split(' '));
+    else renderNextBatch();
 }
 
 function safeMega(url) { return typeof url === "string" && /^https:\/\/mega(?:\.co)?\.nz\/[^\s]*$/.test(url) ? url : "#"; }
@@ -727,6 +808,7 @@ function closeTelegramModal(e) { hideLinkModal('telegramModal', e); }
 function closeModal(e) { hideLinkModal('downloadModal', e); }
 
 function sortTable(key, order) {
+    currentSort = key + ' ' + order;
     filteredData.sort((a, b) => {
         let valA = a[key] || '';
         let valB = b[key] || '';
@@ -794,6 +876,7 @@ function toggleSelectAll(type, checked) {
 }
 
 function resetAllFilters() {
+    currentSort = '';
     dateStart = dateEnd = '';
     document.getElementById('date-start').value = '';
     document.getElementById('date-end').value = '';

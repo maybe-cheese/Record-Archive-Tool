@@ -97,7 +97,7 @@ async function check(browser, managed) {
         assert.equal(await loc('.actor-measure').count(),0);
         await loc('#globalSearch').fill('title 90'); await page.evaluate('triggerSearch()');
         await stableWidth();
-        await page.setViewportSize({width:760,height:700});
+        await page.setViewportSize({width:1024,height:700});
         await stableWidth();
         assert(await loc('#favoriteColumn').isVisible());
         assert.equal(await loc('#favoriteSave').isVisible(),managed);
@@ -108,7 +108,7 @@ async function check(browser, managed) {
         const popup=loc('#popup-link');
         assert(await popup.isVisible());
         const rect=await popup.boundingBox();
-        assert(rect.x>=0&&rect.x+rect.width<=760&&rect.y>=0&&rect.y+rect.height<=700,JSON.stringify(rect));
+        assert(rect.x>=0&&rect.x+rect.width<=1024&&rect.y>=0&&rect.y+rect.height<=700,JSON.stringify(rect));
         await page.keyboard.press('Escape');
         assert(!await popup.isVisible());
         for (const theme of ['light','dark']) {
@@ -145,7 +145,36 @@ async function check(browser, managed) {
             }
             await page.keyboard.press('Escape');
         }
+        for (const width of [320,360,390,430,844,960]) {
+            await page.setViewportSize({width,height:width>430?390:760});
+            assert(await loc('#filterButton').isVisible());
+            assert.equal(await loc('#tableBody tr').count(),1);
+            assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth), 'overflow '+width);
+            assert.equal(await loc('#globalSearch').inputValue(),'title 90');
+        }
         await page.setViewportSize({width:360,height:500});
+        await loc('#filterButton').click();
+        await loc('#koreanTitleFilter').selectOption('include');
+        await loc('#chk-has-link').uncheck();
+        await page.keyboard.press('Escape');
+        assert.equal(await loc('#koreanTitleFilter').inputValue(),'all');
+        assert(await loc('#chk-has-link').isChecked());
+        await loc('#filterButton').click();
+        await loc('#koreanTitleFilter').selectOption('include');
+        await loc('#optionsSheet footer button:last-child').click();
+        assert.equal(await loc('#tableBody tr').count(),0);
+        await loc('#filterButton').click();
+        await loc('#clearSheet').click();
+        await loc('#optionsSheet footer button:last-child').click();
+        await loc('#sortButton').click();
+        await loc('#sortChoice').selectOption('sw desc');
+        await loc('#optionsSheet footer button:last-child').click();
+        await page.setViewportSize({width:1280,height:800});
+        await stableWidth();
+        assert.equal(await page.evaluate('currentSort'),'sw desc');
+        await page.setViewportSize({width:360,height:500});
+        await loc('[onclick="resetAllFilters()"]').click();
+        assert.equal(await loc('#tableBody tr').count(),50);
         for (const [modalId,opener] of [['downloadModal','openDownloadModal'],['telegramModal','openTelegramModal']]) {
             await page.evaluate(opener+'(0)');
             const modal=loc('#'+modalId);
@@ -154,7 +183,30 @@ async function check(browser, managed) {
                 assert(r.x>=0&&r.x+r.width<=360,JSON.stringify(r));
             }
             assert(await modal.locator('.modal-footer button').isVisible());
+            for (const link of await modal.locator('.link-modal-actions a').all()) {
+                assert(await link.evaluate(el => {
+                    const range = document.createRange();
+                    range.selectNodeContents(el);
+                    const text = range.getBoundingClientRect(), box = el.getBoundingClientRect();
+                    return box.height <= 38 && Math.abs(text.top + text.bottom - box.top - box.bottom) <= 4;
+                }), modalId + ' link alignment');
+            }
             await page.keyboard.press('Escape');
+        }
+        for (const width of [320,390,430,844]) {
+            await page.setViewportSize({width,height:width===844?390:780});
+            assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+            assert.equal(await loc('#tableBody tr').count(),50);
+            assert.equal(await loc('.favorite-star').first().isDisabled(),!managed);
+            await loc('#filterButton').click();
+            await loc('#search-seongwu').fill('짧은');
+            await loc('#search-seongwu').press('End');
+            assert.equal(await loc('#list-seongwu .item-label:visible').count(),1);
+            await loc('#optionsSheet .date-presets button').first().click();
+            assert(await loc('#optionsSheet').isVisible());
+            await page.keyboard.press('Escape');
+            assert.equal(await loc('#date-start').inputValue(),'');
+            assert(await loc('#filterButton').evaluate(e=>e===document.activeElement));
         }
         await page.setViewportSize({width:760,height:700});
         await page.evaluate('openTelegramModal(0)');

@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="referrer" content="no-referrer">
     <title>Record archive tool</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj4KICA8cmVjdCB4PSI4IiB5PSI4IiB3aWR0aD0iODQiIGhlaWdodD0iODQiIHJ4PSIxOSIgZmlsbD0iIzI5M0I1MCIvPgogIDxyZWN0IHg9IjIxIiB5PSIyMiIgd2lkdGg9IjU4IiBoZWlnaHQ9IjE2IiByeD0iNCIgZmlsbD0iIzkwQjhEQyIvPgogIDxyZWN0IHg9IjIxIiB5PSI0MiIgd2lkdGg9IjU4IiBoZWlnaHQ9IjE2IiByeD0iNCIgZmlsbD0iI0JERDVFQSIvPgogIDxyZWN0IHg9IjIxIiB5PSI2MiIgd2lkdGg9IjU4IiBoZWlnaHQ9IjE2IiByeD0iNCIgZmlsbD0iI0UyRURGNyIvPgogIDxnIGZpbGw9IiMyOTNCNTAiPjxjaXJjbGUgY3g9IjMwIiBjeT0iMzAiIHI9IjMiLz48Y2lyY2xlIGN4PSIzMCIgY3k9IjUwIiByPSIzIi8+PGNpcmNsZSBjeD0iMzAiIGN5PSI3MCIgcj0iMyIvPjwvZz4KICA8cGF0aCBkPSJNNDAgMzBINjkgTTQwIDUwSDY5IE00MCA3MEg2OSIgc3Ryb2tlPSIjNTI3RUE4IiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgZmlsbD0ibm9uZSIvPgo8L3N2Zz4K">
@@ -24,7 +24,7 @@ __CSS_PLACEHOLDER__
             <button id="themeToggle" type="button" onclick="toggleTheme()" aria-pressed="false">다크 모드</button>
         </div>
         <div>
-            <div class="flex flex-wrap gap-2 items-center">
+            <div class="search-tools flex flex-wrap gap-2 items-center">
                 <!-- 제목 한글 필터 -->
                 <select id="koreanTitleFilter" aria-label="제목 한글 필터" onchange="triggerSearch()"
                     class="px-2.5 py-1.5 border rounded-lg text-xs font-medium bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
@@ -45,6 +45,8 @@ __CSS_PLACEHOLDER__
                 <button onclick="triggerSearch()" class="bg-blue-600 hover:bg-blue-700 text-white text-xs px-4 py-2 rounded-lg font-medium">
                     검색
                 </button>
+                <button class="mobile-tool" id="filterButton" onclick="openSheet('filter')">필터</button>
+                <button class="mobile-tool" id="sortButton" onclick="openSheet('sort')">정렬</button>
                 <button onclick="resetAllFilters()" class="bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs px-3 py-2 rounded-lg font-medium border">
                     초기화
                 </button>
@@ -177,6 +179,25 @@ __CSS_PLACEHOLDER__
             데이터를 불러오는 중...
         </div>
     </div>
+
+    <dialog id="optionsSheet" aria-labelledby="sheetTitle" onclick="if(event.target===this) finishSheet(false)">
+        <div class="sheet-content">
+            <header><h3 id="sheetTitle"></h3><button aria-label="닫기" onclick="finishSheet(false)" autofocus>×</button></header>
+            <div id="sheetFilters"></div>
+            <select id="sortChoice" aria-label="정렬 기준">
+                <option value="dt desc">방송 날짜 · 최신순</option>
+                <option value="dt asc">방송 날짜 · 오래된순</option>
+                <option value="sw asc">스트리머 · 오름차순</option>
+                <option value="sw desc">스트리머 · 내림차순</option>
+                <option value="sc asc">출처 · 오름차순</option>
+                <option value="sc desc">출처 · 내림차순</option>
+            </select>
+            <footer><button id="clearSheet" onclick="clearSheetFilters()">필터 해제</button>
+                <button onclick="finishSheet(false)">취소</button>
+                <button onclick="finishSheet(true)">적용</button>
+            </footer>
+        </div>
+    </dialog>
 
     <!-- 모달 팝업 구조 -->
     <div id="downloadModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 hidden" onclick="closeModal(event)">

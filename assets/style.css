@@ -57,3 +57,90 @@ input::placeholder{color:var(--muted);opacity:1}
 @media(max-width:768px){body{padding:12px}.archive-heading h1{font-size:20px}.archive-heading #totalCount{display:block}}
 
 .date-range{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px;align-items:center;font-size:12px;color:var(--ink)}.date-range strong,.date-presets,#date-range-status{grid-column:1/-1}.date-range input{width:100%;min-width:0;padding:4px;color:var(--ink)}.date-presets{display:flex;flex-wrap:wrap;gap:4px}.date-presets button{border:1px solid var(--border);border-radius:6px;background:var(--panel);font-size:12px}.date-presets button:hover{background:var(--hover)}#date-range-status{color:var(--muted)}#date-range-status.date-error{color:var(--error)}
+
+.mobile-tool { display:none }
+body:has(#optionsSheet[open], #downloadModal:not(.hidden), #telegramModal:not(.hidden)) { overflow:hidden }
+#optionsSheet {
+    margin:auto 0 0; padding:0; border:0; color:var(--ink); background:var(--bg);
+    width:100%; max-width:none; max-height:90vh; max-height:90dvh;
+    border-radius:16px 16px 0 0; overscroll-behavior:contain;
+}
+#optionsSheet::backdrop { background:#0007 }
+.sheet-content { padding:0 16px max(16px,env(safe-area-inset-bottom)) }
+.sheet-content header, .sheet-content footer {
+    display:flex; align-items:center; justify-content:space-between; gap:6px;
+    position:sticky; background:var(--bg); z-index:1; padding:10px 0;
+}
+.sheet-content header { top:0; border-bottom:1px solid var(--border); margin-bottom:10px; font-size:17px }
+.sheet-content footer { bottom:0; margin-top:12px }
+.sheet-content h4 { margin:14px 0 6px; font-size:14px }
+.sheet-content button, .mobile-tool {
+    background:var(--bg); color:var(--ink); border:1px solid var(--border);
+    border-radius:6px; min-height:44px; padding:6px;
+}
+.sheet-content header button { width:44px; font-size:20px }
+.sheet-content footer button { flex:1 }
+.sheet-content footer button:last-child { background:var(--primary); color:white }
+#sheetFilters .excel-popup {
+    display:block!important; position:static; width:100%; max-height:none;
+    box-shadow:none; border:0; padding:0; overflow:visible;
+}
+#sheetFilters .excel-popup > div > button, #sheetFilters hr, #sheetFilters .justify-end { display:none }
+.sheet-content label { min-height:36px; font-size:13px; align-content:center }
+.sheet-content input:not([type=checkbox]), .sheet-content select {
+    min-width:0; width:100%; min-height:44px; padding:6px; font-size:16px;
+    background:var(--bg); color:var(--ink); border:1px solid var(--border); border-radius:6px;
+}
+#optionsSheet [hidden] { display:none }
+@media (max-width:960px) {
+    body { padding:0; font-size:14px }
+    .archive-controls { padding:12px max(12px,env(safe-area-inset-right)) 12px max(12px,env(safe-area-inset-left)); margin:0 }
+    .archive-heading { display:grid; grid-template-columns:1fr auto; gap:3px 8px }
+    .archive-heading h1 { display:contents; font-size:18px; letter-spacing:-.35px; font-weight:650; text-transform:capitalize }
+    #themeToggle { grid-area:1/2; padding:6px 8px; font-size:12px; min-height:34px; background:var(--bg) }
+    #totalCount { grid-column:1/-1; letter-spacing:normal }
+    .search-tools { display:grid; grid-template-columns:minmax(0,.7fr) 1fr 1fr .85fr; gap:8px 5px }
+    .mobile-tool { display:block }
+    .search-tools #koreanTitleFilter, #modeText { display:none }
+    .search-tools button { padding:4px; font-size:12px; min-height:34px; min-width:0; justify-content:center }
+    #globalSearch { grid-area:1/1/2/4; width:100%; font-size:16px; padding:5px 10px; min-height:36px }
+    #globalSearch + button { grid-area:1/4; background:var(--primary); color:white }
+    #searchModeBtn::before { content:'AND' }
+    #searchModeBtn.border-purple-500::before { content:'OR' }
+    #favoriteBar { margin:9px 0 0; padding:0; gap:7px; border:0; background:transparent; font-size:12px }
+    #favoriteFilter { flex:1; min-width:0; min-height:34px; font-size:16px }
+    #favoriteSave { min-height:34px }
+    #telegramPreparation { text-align:left; margin:8px 0 0; font-size:11px; line-height:1.5 }
+    .table-shell { padding:0 max(12px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left)); border:0; min-height:0; overflow:visible }
+    #archiveTable, #archiveTable.managed-table, #tableBody { display:block; min-width:0; width:100% }
+    #archiveTable thead, #archiveTable colgroup { display:none }
+    #archiveTable tr { display:flex; flex-wrap:wrap; align-items:center; gap:5px; padding:9px 0; border-bottom:1px solid var(--border); border-top:0 }
+    #archiveTable td { padding:0; min-width:0; max-width:100%; width:auto; border:0 }
+    #archiveTable .favorite-star { font-size:18px; padding:0; width:28px; min-height:30px }
+    #archiveTable .actor-cell { flex:1 1 0; white-space:normal; overflow-wrap:anywhere; font-weight:650 }
+    #archiveTable .actor-cell + td { font-size:12px; white-space:normal; overflow-wrap:anywhere; max-width:46%; color:var(--muted) }
+    #archiveTable .title-cell { flex:0 0 100%; line-height:1.5 }
+    #archiveTable .source-cell { margin-right:auto; flex:1 1 0 }
+    #archiveTable .source-cell span { background:var(--panel); padding:3px 6px; font-size:11px; border:1px solid var(--border); max-width:100% }
+    #archiveTable .archive-link-button { min-height:32px; font-size:12px; font-weight:600; padding:5px 9px }
+    #downloadModal, #telegramModal { align-items:flex-end; padding:0 }
+    #downloadModal>div, #telegramModal>div {
+        border:0; border-radius:16px 16px 0 0; max-width:none; max-height:90vh; max-height:90dvh;
+        padding-bottom:max(16px,env(safe-area-inset-bottom)); overflow:auto; overscroll-behavior:contain;
+    }
+    #modalLinkContainer, #telegramLinkContainer { flex:none; overflow:visible }
+    .link-modal-row { flex-direction:column; align-items:stretch; gap:8px }
+    .link-file-name { overflow-wrap:anywhere }
+    .link-modal-actions { align-self:flex-end }
+    [aria-modal=true] button, .link-modal-actions a {
+        display:inline-flex; align-items:center; justify-content:center;
+        min-height:36px; min-width:44px; padding-block:5px;
+    }
+    [aria-modal=true] > div > div:first-child { position:sticky; top:-16px; background:var(--bg); z-index:1; flex-shrink:0 }
+}
+@media (max-width:350px) {
+    .archive-heading h1 { font-size:16px }
+    #themeToggle, .search-tools button, #archiveTable .actor-cell + td { font-size:11px }
+    #archiveTable .archive-link-button { padding:5px 6px }
+    #favoriteFilter { font-size:14px }
+}
