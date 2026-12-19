@@ -1,10 +1,17 @@
 //! Windows dashboard, conversion worker and loopback session.
-use crate::{archive_server::Session, manager::{self, Config, Generated}, output_path};
+use crate::{archive_server::Session, manager::{self, Config, Generated}, files::output_path};
 use eframe::egui;
 use crate::update_check::{Check, RELEASES};
 use std::{collections::BTreeSet, path::{Path, PathBuf}, sync::mpsc::{self, Receiver, TryRecvError}, time::{Duration, Instant}};
 
-type JobResult = Result<Generated, String>;
+struct Preview {
+    report: manager::Report,
+    approve: mpsc::Sender<manager::Report>,
+}
+enum JobResult {
+    Review(Preview),
+    Finished(Result<Generated, String>),
+}
 
 pub fn run(initial: Option<PathBuf>) -> eframe::Result {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/app-icon.png"))
@@ -146,6 +153,28 @@ mod font_tests {
     }
 
     #[test]
+    fn percentage_fits_progress_bar() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        for dark in [false, true] {
+            apply_theme(&ctx, dark);
+            for scale in [1.0, 1.25, 1.5] {
+                ctx.set_pixels_per_point(scale);
+                let output = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| { conversion_progress(ui, 0.5625); });
+                });
+                assert!(output.shapes.iter().any(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "56%" => {
+                        let text = egui::Rect::from_min_size(t.pos, t.galley.size());
+                        s.clip_rect.contains_rect(text.expand(2.0))
+                    }
+                    _ => false,
+                }));
+            }
+        }
+    }
+
+    #[test]
     fn installed_system_fonts_can_render_a_frame() {
         let ctx = egui::Context::default();
         install_fonts(&ctx);
@@ -243,7 +272,7 @@ struct FavoritePage {
     right: BTreeSet<String>,
     left_search: String,
     right_search: String,
-    source: Option<(PathBuf, manager::Stamp)>,
+    source: Option<(PathBuf, crate::files::Stamp)>,
     loading: Option<Receiver<Result<Vec<String>, String>>>,
     source_error: Option<String>,
     db_error: Option<String>,
@@ -261,7 +290,7 @@ impl FavoritePage {
             }
             Err(e) => self.db_error = Some(format!("즐겨찾기 조회 실패: {e}")),
         }
-        let source = input.and_then(|path| manager::stamp(path).ok().map(|stamp| (path.to_owned(), stamp)));
+        let source = input.and_then(|path| crate::files::stamp(path).ok().map(|stamp| (path.to_owned(), stamp)));
         if source == self.source { return; }
         self.source = source;
         self.loading = None;
@@ -274,7 +303,7 @@ impl FavoritePage {
             let repaint = ctx.clone();
             std::thread::spawn(move || {
                 let result = crate::archive_server::actor_names(&path).map_err(|e| e.to_string()).and_then(|names| {
-                    if manager::stamp(&path).ok().as_ref() == Some(&stamp) { Ok(names) }
+                    if crate::files::stamp(&path).ok().as_ref() == Some(&stamp) { Ok(names) }
                     else { Err("HTML이 변경되었습니다. 다시 불러오세요.".into()) }
                 });
                 let _ = tx.send(result);
@@ -411,7 +440,7 @@ struct ManagerApp {
     note: String,
     error: Option<String>,
     config_error: Option<String>,
-    confirm_overwrite: bool,
+    preview: Option<Preview>,
     session: Option<Session>,
     retired_sessions: Vec<Session>,
     log_rx: Option<Receiver<String>>,
@@ -454,7 +483,7 @@ impl ManagerApp {
             note: String::new(),
             error: None,
             config_error,
-            confirm_overwrite: false,
+            preview: None,
             session: None,
             retired_sessions: Vec::new(),
             log_rx: None,
@@ -793,7 +822,7 @@ impl ManagerApp {
                 if kind == PathKind::Html && p.is_file() {
                     // Reject unrelated HTML before it becomes the active archive.
                     let html = std::fs::read_to_string(p)?;
-                    crate::archive_server::payload(&html)?;
+                    crate::html::payload(&html)?;
                 }
             }
             let mut input = self.config.input.clone();
@@ -814,7 +843,7 @@ impl ManagerApp {
                 self.config.output = output;
                 self.xlsx_edit = path_text(self.config.input.as_deref());
                 self.html_edit = path_text(self.config.output.as_deref());
-                self.error = None; self.confirm_overwrite = false;
+                self.error = None;
                 self.stage = 0; self.lines.clear(); self.log_path = None; self.log_error = None;
                 self.favorites = FavoritePage::default();
                 if kind == PathKind::Xlsx { self.prepare(ctx); }
@@ -860,7 +889,7 @@ impl ManagerApp {
                 self.history_delete_all = false; self.history_delete_error = None;
                 self.config_error = None; self.settings_error = None;
                 self.stage = 0; self.lines.clear(); self.log_path = None; self.log_error = None;
-                self.error = None; self.confirm_overwrite = false;
+                self.error = None;
                 self.note = "개인 데이터 저장 위치를 변경했습니다.".into();
                 apply_theme(ctx, self.config.dark_mode);
                 self.refresh_html_theme(); self.sync_startup_favorites();
@@ -883,9 +912,8 @@ impl ManagerApp {
         let Some(path) = self.config.input.clone() else { return; };
         let Some(output) = self.config.output.clone() else { return; };
         self.error = None;
-        self.confirm_overwrite = false;
-        self.note = "XLSX 검사 및 HTML 변환 중... (기존 파일은 검증 성공 후에만 교체)".into();
-        self.stop_session();
+        self.note = if overwrite { "변경 내역을 비교하고 있습니다. 확인 전에는 HTML을 교체하지 않습니다." }
+            else { self.stop_session(); "XLSX 검사 및 HTML 변환 중..." }.into();
         self.lines.clear(); self.stage = 0; self.log_path = None; self.log_error = None;
         let (ltx, lrx) = mpsc::channel(); self.log_rx = Some(lrx);
         let (tx, rx) = mpsc::channel();
@@ -893,8 +921,14 @@ impl ManagerApp {
         self.job = Some(rx);
         std::thread::spawn(move || {
             crate::worklog::install(ltx);
-            let result = manager::generate_to(&path, &output, overwrite, true).map_err(|e| e.to_string());
-            let _ = tx.send(result);
+            let result = manager::generate_reviewed(&path, &output, overwrite, true, |report| {
+                // Only the report crosses the UI boundary. Dropping the sender cancels the write.
+                let (approve, decision) = mpsc::channel();
+                tx.send(JobResult::Review(Preview { report, approve })).ok()?;
+                repaint.request_repaint();
+                decision.recv().ok()
+            }).map_err(|e| e.to_string());
+            let _ = tx.send(JobResult::Finished(result));
             repaint.request_repaint();
         });
     }
@@ -921,10 +955,54 @@ impl ManagerApp {
         match result { Ok(p) => self.log_path = Some(p), Err(e) => self.log_error = Some(format!("로그 저장 실패: {e}")) }
     }
 
+    fn review_dialog(&mut self, ctx: &egui::Context) {
+        let Some(preview) = &self.preview else { return; };
+        let modal = egui::Modal::new(egui::Id::new("archive_preview")).show(ctx, |ui| {
+            ui.set_width((ctx.screen_rect().width() - 88.0).clamp(300.0, 620.0));
+            ui.heading("HTML 교체 미리보기");
+            if let Some(path) = &self.config.output {
+                ui.add(egui::Label::new(path.display().to_string()).truncate()).on_hover_text(path.display().to_string());
+            }
+            egui::ScrollArea::vertical().id_salt("preview_report")
+                .max_height((ctx.screen_rect().height() - 210.0).max(120.0))
+                .show(ui, |ui| show_comparison(ui, &preview.report));
+            ui.separator();
+            if preview.report.is_err() {
+                ui.colored_label(warning_color(ctx), "비교할 수 없습니다. 계속하면 기존 HTML이 교체됩니다.");
+            } else {
+                muted(ui, "교체 후에는 아카이브를 다시 열어 주세요.");
+            }
+            ui.horizontal(|ui| {
+                let cancel = ui.button("취소").clicked();
+                let label = if preview.report.is_ok() { "HTML 교체" } else { "비교 없이 교체" };
+                (cancel, primary(ui, true, label).clicked())
+            }).inner
+        });
+        if modal.inner.0 || modal.should_close() || ctx.input(|i| i.viewport().close_requested()) {
+            self.preview = None;
+            self.job = None;
+            self.log_rx = None;
+            self.stage = 0;
+            self.note = "HTML 교체 취소 · 기존 파일을 유지했습니다.".into();
+            self.lines.push(self.note.clone());
+            self.persist_log();
+        } else if modal.inner.1 {
+            if let Some(Preview { report, approve }) = self.preview.take() {
+                self.stop_session();
+                self.note = "HTML 생성 및 저장 중...".into();
+                let _ = approve.send(report);
+            }
+        }
+    }
+
     fn poll(&mut self) {
         self.drain_logs();
         let result = match self.job.as_ref().map(|rx| rx.try_recv()) {
-            Some(Ok(r)) => r,
+            Some(Ok(JobResult::Review(preview))) => {
+                self.preview = Some(preview);
+                return;
+            }
+            Some(Ok(JobResult::Finished(r))) => r,
             Some(Err(TryRecvError::Disconnected)) => Err("변환 작업이 비정상적으로 종료되었습니다. 결과 파일을 확인하세요.".into()),
             _ => return,
         };
@@ -955,8 +1033,8 @@ impl ManagerApp {
         let Some(output) = output else { return ("HTML 없음", warning, None); };
         let Some(input) = input else { return ("아카이브 열람 가능 · 원본 XLSX 없음", success_color(ctx), None); };
         if let Some(g) = self.config.generated.as_ref().filter(|g| &g.input == input && &g.output == output) {
-            if manager::stamp(input).ok().as_ref() != Some(&g.source_stamp) { return ("XLSX 변경 감지", warning, Some("최신 데이터로 갱신하려면 하단의 'HTML 다시 생성'을 이용하세요.")); }
-            if manager::stamp(output).ok().as_ref() != Some(&g.output_stamp) { return ("HTML 변경 감지 · 생성 정보 불일치", warning, None); }
+            if crate::files::stamp(input).ok().as_ref() != Some(&g.source_stamp) { return ("XLSX 변경 감지", warning, Some("최신 데이터로 갱신하려면 하단의 'HTML 다시 생성'을 이용하세요.")); }
+            if crate::files::stamp(output).ok().as_ref() != Some(&g.output_stamp) { return ("HTML 변경 감지 · 생성 정보 불일치", warning, None); }
             return ("HTML 준비 완료 · 파일 크기/수정 시각 일치", success_color(ctx), None);
         }
         ("기존 HTML 발견 · 원본 일치 여부 미확인", warning, None)
@@ -1031,6 +1109,24 @@ fn search_edit<'a>(text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PathKind { Xlsx, Html, Folder }
+fn conversion_progress(ui: &mut egui::Ui, fraction: f32) -> egui::Response {
+    let height = ui.text_style_height(&egui::TextStyle::Button) + 10.0;
+    ui.add(egui::ProgressBar::new(fraction).desired_width(ui.available_width()).desired_height(height).show_percentage())
+}
+
+fn reveal_file(ui: &mut egui::Ui, path: Option<&Path>, label: &str) -> Option<String> {
+    let file = path.filter(|p| p.is_file());
+    if ui.add_enabled(file.is_some(), egui::Button::new(label).min_size(egui::vec2(0.0, 34.0)))
+        .on_hover_text("탐색기에서 현재 적용된 파일 선택").clicked() {
+        let Some(root) = std::env::var_os("WINDIR") else { return Some("Windows 폴더를 찾을 수 없습니다.".into()); };
+        let explorer = PathBuf::from(root).join("explorer.exe");
+        if let Err(e) = std::process::Command::new(explorer).arg("/select,").arg(file?).spawn() {
+            return Some(format!("탐색기 실행 실패: {e}"));
+        }
+    }
+    None
+}
+
 fn path_text(path: Option<&Path>) -> String { path.map(|p| p.display().to_string()).unwrap_or_default() }
 // Draw the existing file outline and small action icons without extra fonts.
 fn path_outline(ui: &egui::Ui, rect: egui::Rect, color: egui::Color32, lines: &[((f32, f32), (f32, f32))]) {
@@ -1277,6 +1373,7 @@ impl eframe::App for ManagerApp {
         }
         self.retired_sessions.retain(Session::alive);
         self.poll();
+        self.review_dialog(ctx);
         self.update_check.poll();
         self.sync_export();
         if let Some(size) = ctx.input(|i| {
@@ -1378,7 +1475,12 @@ impl eframe::App for ManagerApp {
                         if let Some(value) = path_field(ui, "XLSX 파일 경로", &mut self.xlsx_edit, self.config.input.as_deref(), PathKind::Xlsx, self.job.is_none()) {
                             self.change_archive_path(PathKind::Xlsx, entered_path(&value), ctx);
                         }
-                        muted(ui, "XLSX 파일을 드래그할 수 있습니다. 빈 경로 적용 시 연결 해제.");
+                        ui.horizontal_wrapped(|ui| {
+                            if let Some(error) = reveal_file(ui, self.config.input.as_deref(), "XLSX 위치 열기") {
+                                self.error = Some(error);
+                            }
+                            muted(ui, "XLSX 파일을 드래그할 수 있습니다. 빈 경로 적용 시 연결 해제.");
+                        });
                         ui.separator();
                         muted(ui, "필수 열 및 링크 구조를 검증한 후에만 HTML을 교체합니다.");
                     });
@@ -1392,6 +1494,7 @@ impl eframe::App for ManagerApp {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(egui::RichText::new(format!("{}개 기록", g.records)).strong().size(15.0));
                                 muted(ui, format!("{:.2} MiB", g.bytes as f64 / 1_048_576.0));
+                                muted(ui, format!("마지막 생성 · {}", g.generated_at.as_deref().unwrap_or("기록 없음")));
                             });
                         }
                         let active = self.session.as_ref().is_some_and(Session::alive);
@@ -1402,17 +1505,13 @@ impl eframe::App for ManagerApp {
                             let idle = self.job.is_none();
                             if primary(ui, exists && idle, "아카이브 열기").clicked() { self.open_archive(); }
                             if ui.add_enabled(source && idle && self.config.output.is_some(), egui::Button::new(if exists { "HTML 다시 생성" } else { "HTML 생성" }).min_size(egui::vec2(118.0, 34.0))).clicked() {
-                                if exists { self.confirm_overwrite = true; } else { self.start(false, ctx); }
+                                self.start(exists, ctx);
+                            }
+                            if let Some(error) = reveal_file(ui, self.config.output.as_deref(), "HTML 위치 열기") {
+                                self.error = Some(error);
                             }
                             if active && ui.add(egui::Button::new("서버 종료").min_size(egui::vec2(88.0, 34.0))).clicked() { self.stop_session(); }
                         });
-                        if self.confirm_overwrite {
-                            ui.colored_label(warning_color(ctx), "검사 후 기존 HTML을 교체합니다. 열려 있는 아카이브는 다시 열어야 합니다.");
-                            ui.horizontal_wrapped(|ui| {
-                                if ui.add(egui::Button::new("검사 후 교체").min_size(egui::vec2(100.0, 34.0))).clicked() { self.start(true, ctx); }
-                                if ui.add(egui::Button::new("취소").min_size(egui::vec2(60.0, 34.0))).clicked() { self.confirm_overwrite = false; }
-                            });
-                        }
                     });
                     section(ui, |ui| {
                         section_title(ui, "작업 상태");
@@ -1427,7 +1526,7 @@ impl eframe::App for ManagerApp {
                             ui.scope(|ui| {
                                 ui.visuals_mut().extreme_bg_color = ui.visuals().widgets.inactive.bg_fill;
                                 ui.visuals_mut().selection.bg_fill = primary_stroke(ui.ctx());
-                                ui.add(egui::ProgressBar::new(fraction).desired_width(ui.available_width()).desired_height(8.0).show_percentage());
+                                conversion_progress(ui, fraction);
                             });
                         }
                         if !self.note.is_empty() { muted(ui, &self.note); }
@@ -1461,6 +1560,50 @@ impl eframe::App for ManagerApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_waits_for_explicit_approval_at_minimum_size() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        let mut app = ManagerApp::new(&ctx, None, Ok(Config { check_updates: false, ..Config::default() }));
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("test.xlsx");
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/strict_sample.xlsx"), &input).unwrap();
+        let output = manager::generate(&input, false, false).unwrap().output;
+        let before = std::fs::read(&output).unwrap();
+        app.config.input = Some(input);
+        app.config.output = Some(output.clone());
+        app.start(true, &ctx);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.preview.is_none() {
+            app.poll();
+            assert!(app.job.is_some() && Instant::now() < deadline, "{:?}", app.error);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(680.0, 540.0));
+        let mut frame = |events| ctx.run(egui::RawInput {
+            screen_rect: Some(screen), events, ..Default::default()
+        }, |ctx| app.review_dialog(ctx));
+        frame(vec![]);
+        let rendered = frame(vec![]);
+        let pos = rendered.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "HTML 교체" => {
+                let rect = egui::Rect::from_min_size(t.pos, t.galley.size());
+                assert!(screen.contains_rect(rect) && s.clip_rect.contains_rect(rect));
+                Some(rect.center())
+            }
+            _ => None,
+        }).expect("preview approval button");
+        assert_eq!(std::fs::read(&output).unwrap(), before);
+        frame(vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(vec![egui::Event::PointerButton { pos, button: egui::PointerButton::Primary,
+                pressed, modifiers: egui::Modifiers::NONE }]);
+        }
+        assert!(app.preview.is_none());
+        let result = app.job.take().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(result, JobResult::Finished(Ok(g)) if g.comparison.as_ref().unwrap().as_ref().unwrap().new_count == 2));
+    }
 
     #[test]
     fn section_title_survives_system_and_gui_theme_changes() {

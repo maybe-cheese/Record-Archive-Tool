@@ -3,12 +3,14 @@ use calamine::Data;
 use serde_json::Value;
 use std::error::Error;
 
-const TG: &str = "Stream_telegram_Link";
+pub const KEYS: [&str; 7] = ["Stream_Cv", "Stream_Date", "Stream_title", "Stream_Planform", "Stream_MEGALinks", "Stream_MovieSize", "Stream_m4aSize"];
+
+pub const TG: &str = "Stream_telegram_Link";
 
 pub fn check_header(header: &[Data], start_row: u32) -> Result<(), Box<dyn Error>> {
     if start_row != 0 { return Err("첫 번째 행에 헤더가 없습니다.".into()); }
     let mut errors = Vec::new();
-    for name in crate::KEYS.into_iter().chain(std::iter::once(TG)) {
+    for name in KEYS.into_iter().chain(std::iter::once(TG)) {
         let count = header.iter().filter(|c| matches!(c, Data::String(s) if s == name)).count();
         if count == 0 { errors.push(format!("필수 열 누락: {name}")); }
         if count > 1 { errors.push(format!("중복 헤더: {name}")); }
@@ -24,7 +26,7 @@ impl Validation {
         if self.examples.len() < 12 { self.examples.push(format!("{row}행 / {column}: {reason}")); }
     }
     pub fn check_row(&mut self, row_number: usize, row: &[Data], cols: &[Option<usize>; 7], tg_col: Option<usize>, fields: &[String; 7], tg: &str) {
-        for (name, col) in crate::KEYS.into_iter().zip(cols.iter().copied()).chain(std::iter::once((TG, tg_col))) {
+        for (name, col) in KEYS.into_iter().zip(cols.iter().copied()).chain(std::iter::once((TG, tg_col))) {
             if matches!(col.and_then(|i| row.get(i)), Some(Data::Error(_))) { self.error(row_number, name, "Excel 셀 오류"); }
         }
         if fields.iter().any(|s| !s.is_empty()) || !tg.is_empty() { self.populated += 1; }
@@ -72,11 +74,11 @@ fn check_links(text: &str, telegram: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn header() -> Vec<Data> { crate::KEYS.into_iter().chain([TG]).map(|s| Data::String(s.into())).collect() }
+    fn header() -> Vec<Data> { KEYS.into_iter().chain([TG]).map(|s| Data::String(s.into())).collect() }
     #[test] fn header_order_and_extra_columns() { let mut h = header(); h.reverse(); h.push(Data::String("Extra".into())); assert!(check_header(&h, 0).is_ok()); }
     #[test] fn missing_and_duplicate_headers() {
         let mut h = header(); h.pop(); assert!(check_header(&h, 0).is_err());
-        let mut h = header(); h.push(Data::String(crate::KEYS[0].into())); assert!(check_header(&h, 0).is_err());
+        let mut h = header(); h.push(Data::String(KEYS[0].into())); assert!(check_header(&h, 0).is_err());
         assert!(check_header(&header(), 1).is_err());
     }
     #[test] fn links() {

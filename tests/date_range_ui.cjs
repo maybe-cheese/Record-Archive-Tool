@@ -28,3 +28,21 @@ selectedDates=[];run('resetAllFilters()');
 for(const days of [7,30,90]){run(`setRecentDates(${days})`);const end=new Date();const start=new Date(end);start.setDate(start.getDate()-days+1);assert.equal(get('date-end').value,run('localDateText(new Date())'));assert.equal(get('date-start').value,`${start.getFullYear()}-${String(start.getMonth()+1).padStart(2,'0')}-${String(start.getDate()).padStart(2,'0')}`);}
 assert.equal(run('broadcastDateKey("1900-02-29")'),'');assert.equal(run('broadcastDateKey("2000-02-29")'),'2000-02-29');assert.equal(run('broadcastDateKey("2024-13-1")'),'');assert.equal(run('broadcastDateKey("2024-02-291")'),'');
 console.log('PASS: inclusive date ranges, single/open bounds, leap days, invalid dates, combined filters, reset and recent days');
+
+run(`resetAllFilters();rawData=['2026-9-30','2026-10-01','2026-2-2',''].map((dt,i)=>({
+    sw:'A',dt,tt:String(i),sc:'B',lk:i&1?[{}]:[],tg:i&2?[{}]:[]
+}));initFilterLists();triggerSearch()`);
+const list=get('list-date').innerHTML;
+assert(list.includes('2026-10-01') && list.indexOf('2026-10-01')<list.indexOf('2026-9-30'));
+run("sortTable('dt','desc')");assert.deepEqual(titles(),['1','0','2','3']);
+run("sortTable('dt','asc')");assert.deepEqual(titles(),['2','0','1','3']);
+for(const [disable,expected] of [
+    [['no-link'],['1','3']], [['no-telegram'],['2','3']],
+    [['no-link','no-telegram'],['3']], [['no-link','has-telegram'],['1']],
+    [['has-link','no-telegram'],['2']], [['has-link','has-telegram'],['0']]
+]){
+    run('resetAllFilters()');
+    for(const id of disable)get('chk-'+id).checked=false;
+    run('triggerSearch()');assert.deepEqual(titles(),expected);
+}
+run('resetAllFilters()');assert.equal(titles().length,4);

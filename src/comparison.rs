@@ -1,6 +1,5 @@
 //! Compare the previous archive's rendered records, not spreadsheet row numbers.
-use crate::Record;
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use crate::broadcast::Record;
 use std::{collections::{BTreeSet, HashMap}, error::Error, path::Path};
 
 #[derive(Debug, Clone)]
@@ -18,11 +17,7 @@ pub struct Comparison {
 }
 
 pub fn read(path: &Path, new: &[Record], favorites: &[String]) -> Result<Comparison, Box<dyn Error>> {
-    let html = std::fs::read_to_string(path)?;
-    let bytes = STANDARD.decode(crate::archive_server::payload(&html)?)?;
-    drop(html);
-    let reader = std::io::BufReader::new(flate2::read::GzDecoder::new(bytes.as_slice()));
-    let old: Vec<Record> = serde_json::from_reader(reader)?;
+    let old = crate::html::read_records(path)?;
     Ok(compare(&old, new, favorites))
 }
 
@@ -121,8 +116,8 @@ fn compare(old: &[Record], new: &[Record], favorites: &[String]) -> Comparison {
 mod tests {
     use super::*;
     fn row(actor: &str, title: &str, urls: &[&str]) -> Record {
-        let mut r = crate::make_record([actor.into(), "2026-12-07".into(), title.into(), "source".into(), "".into(), "".into(), "".into()]);
-        r.lk = urls.iter().map(|url| crate::Link { url: (*url).into(), ext: "MP4".into(), size: "".into() }).collect(); r.hl = !r.lk.is_empty(); r
+        let mut r = crate::broadcast::make_record([actor.into(), "2026-12-07".into(), title.into(), "source".into(), "".into(), "".into(), "".into()]);
+        r.lk = urls.iter().map(|url| crate::broadcast::Link { url: (*url).into(), ext: "MP4".into(), size: "".into() }).collect(); r.hl = !r.lk.is_empty(); r
     }
     #[test] fn reordered_duplicates_changes_and_favorites() {
         let old = [row("A","same",&[]),row("A","same",&[]),row("B","before",&["https://mega.nz/file/x#key"]),row("C","gone",&[])];

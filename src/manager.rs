@@ -1,18 +1,14 @@
 //! File management, safe replacement and SQLite-backed settings.
-use crate::{normalize_sources, output_path, read_records, render_with_favorites};
+use crate::broadcast::{normalize_sources, read_records, sort_by_broadcast_date};
+use crate::files::{atomic_write, output_path, stamp, Stamp};
+use crate::html::render_with_favorites;
 use serde::{Deserialize, Serialize};
-use std::{error::Error, fs, io::Write, path::{Path, PathBuf}, time::{Instant, UNIX_EPOCH}};
+use std::{error::Error, fs, path::{Path, PathBuf}, time::Instant};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Stamp { pub(crate) bytes: u64, seconds: u64, nanos: u32 }
-pub fn stamp(path: &Path) -> std::io::Result<Stamp> {
-    let meta = fs::metadata(path)?;
-    if !meta.is_file() { return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "파일이 아닙니다.")); }
-    let t = meta.modified()?.duration_since(UNIX_EPOCH).map_err(std::io::Error::other)?;
-    Ok(Stamp { bytes: meta.len(), seconds: t.as_secs(), nanos: t.subsec_nanos() })
-}
+pub type Report = Result<crate::comparison::Comparison, String>;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Generated { pub input: PathBuf, pub output: PathBuf, pub source_stamp: Stamp, pub output_stamp: Stamp, pub records: usize, pub bytes: usize, #[serde(skip)] pub comparison: Option<Result<crate::comparison::Comparison, String>> }
+pub struct Generated { pub input: PathBuf, pub output: PathBuf, pub source_stamp: Stamp, pub output_stamp: Stamp, pub records: usize, pub bytes: usize, #[serde(default)] pub generated_at: Option<String>, #[serde(skip)] pub comparison: Option<Report> }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -36,54 +32,28 @@ impl Config {
     }
 }
 
-pub fn atomic_write(path: &Path, bytes: &[u8], overwrite: bool) -> Result<(), Box<dyn Error>> {
-    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    temp.write_all(bytes)?;
-    temp.as_file().sync_all()?;
-    if overwrite { temp.persist(path).map_err(|e| e.error)?; }
-    else { temp.persist_noclobber(path).map_err(|e| e.error)?; }
-    Ok(())
-}
-// The input uses ISO dates, optionally followed by an Excel time. Keep the
-// original text and treat unrecognized or missing dates as the oldest.
-fn broadcast_date_key(text: &str) -> Option<(u16, u8, u8)> {
-    let date = text.split([' ', 'T']).next()?;
-    let mut parts = date.split('-');
-    let year = parts.next()?;
-    let month = parts.next()?;
-    let day = parts.next()?;
-    if parts.next().is_some() || year.len() != 4 || !(1..=2).contains(&month.len()) || !(1..=2).contains(&day.len()) || !date.bytes().all(|b| b.is_ascii_digit() || b == b'-') { return None; }
-    let year: u16 = year.parse().ok()?;
-    let month: u8 = month.parse().ok()?;
-    let day: u8 = day.parse().ok()?;
-    let max_day = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
-        2 => 28,
-        _ => return None,
-    };
-    (year != 0 && day != 0 && day <= max_day).then_some((year, month, day))
-}
-fn sort_by_broadcast_date(records: &mut [crate::Record]) {
-    records.sort_by_cached_key(|r| std::cmp::Reverse(broadcast_date_key(&r.dt)));
-}
 pub fn generate(path: &Path, overwrite: bool, progress: bool) -> Result<Generated, Box<dyn Error>> {
     generate_to(path, &output_path(path), overwrite, progress)
 }
 pub fn generate_to(path: &Path, output: &Path, overwrite: bool, progress: bool) -> Result<Generated, Box<dyn Error>> {
+    generate_reviewed(path, output, overwrite, progress, Some)
+}
+pub fn generate_reviewed(path: &Path, output: &Path, overwrite: bool, progress: bool,
+    review: impl FnOnce(Report) -> Option<Report>) -> Result<Generated, Box<dyn Error>> {
     #[cfg(all(windows, not(test)))]
-    let names = crate::favorites::list(&settings_connection(&data_dir()?)?)?;
+    let db = settings_connection(&data_dir()?)?;
     #[cfg(any(not(windows), test))]
-    let names = Vec::new();
-    generate_to_with_favorites(path, output, overwrite, progress, &names)
+    let db = crate::favorites::connect(Path::new(":memory:"))?;
+    generate_with_db(path, output, overwrite, progress, &db, review)
 }
 #[cfg(test)]
 fn generate_with_favorites(path: &Path, overwrite: bool, progress: bool, names: &[String]) -> Result<Generated, Box<dyn Error>> {
-    generate_to_with_favorites(path, &output_path(path), overwrite, progress, names)
+    let db = crate::favorites::connect(Path::new(":memory:"))?;
+    for name in names { crate::favorites::set(&db, name, true)?; }
+    generate_with_db(path, &output_path(path), overwrite, progress, &db, Some)
 }
-fn generate_to_with_favorites(path: &Path, output: &Path, overwrite: bool, progress: bool, names: &[String]) -> Result<Generated, Box<dyn Error>> {
+fn generate_with_db(path: &Path, output: &Path, overwrite: bool, progress: bool, db: &rusqlite::Connection,
+    review: impl FnOnce(Report) -> Option<Report>) -> Result<Generated, Box<dyn Error>> {
     if !path.is_file() || !path.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("xlsx")) {
         return Err("올바른 .xlsx 파일을 선택하세요.".into());
     }
@@ -97,11 +67,15 @@ fn generate_to_with_favorites(path: &Path, output: &Path, overwrite: bool, progr
     let mut records = read_records(path, progress)?;
     normalize_sources(&mut records, progress);
     sort_by_broadcast_date(&mut records);
-    let comparison = previous_stamp.as_ref().map(|_| {
+    let comparison = if previous_stamp.is_some() {
+        let names = crate::favorites::list(db)?;
         if progress { crate::worklog::line(format_args!("      기존 HTML과 갱신 내역 비교 중...")); }
-        crate::comparison::read(&output, &records, names).map_err(|_| "기존 HTML의 압축 데이터를 읽을 수 없어 비교하지 못했습니다.".to_owned())
-    });
-    let html = render_with_favorites(&records, progress, names)?;
+        let report = crate::comparison::read(&output, &records, &names)
+            .map_err(|_| "기존 HTML의 압축 데이터를 읽을 수 없어 비교하지 못했습니다.".to_owned());
+        Some(review(report).ok_or("HTML 교체를 취소했습니다.")?)
+    } else { None };
+    // Favorites may have changed while the user was reviewing the comparison.
+    let html = render_with_favorites(&records, progress, &crate::favorites::list(db)?)?;
     if stamp(path)? != source_stamp { return Err("변환 도중 XLSX가 변경되었습니다. 다시 시도하세요.".into()); }
     if progress { crate::worklog::line(format_args!("[8/8] HTML 안전 저장 중...")); }
     if overwrite && (output.exists() != previous_stamp.is_some() || previous_stamp.as_ref().is_some_and(|old| stamp(&output).map_or(true, |current| &current != old))) {
@@ -109,6 +83,8 @@ fn generate_to_with_favorites(path: &Path, output: &Path, overwrite: bool, progr
     }
     atomic_write(&output, html.as_bytes(), previous_stamp.is_some())?;
     let output_stamp = stamp(&output)?;
+    // This local time belongs to the conversion, not subsequent snapshot saves.
+    let generated_at = db.query_row("SELECT datetime('now','localtime')", [], |r| r.get(0)).ok();
     if progress { crate::worklog::line(format_args!("저장 완료: {} bytes / 총 {:.2}초", html.len(), started.elapsed().as_secs_f64())); }
     if progress {
         match &comparison {
@@ -117,7 +93,7 @@ fn generate_to_with_favorites(path: &Path, output: &Path, overwrite: bool, progr
             None => crate::worklog::line(format_args!("갱신 비교: 기존 HTML 없음")),
         }
     }
-    Ok(Generated { input: path.to_owned(), output, source_stamp, output_stamp, records: records.len(), bytes: html.len(), comparison })
+    Ok(Generated { input: path.to_owned(), output, source_stamp, output_stamp, records: records.len(), bytes: html.len(), generated_at, comparison })
 }
 #[cfg(windows)]
 pub use crate::paths::data_dir;
@@ -405,17 +381,11 @@ mod tests {
         fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sample_valid.xlsx"), &input).unwrap();
         let generated = generate(&input, false, false).unwrap();
         let html = fs::read_to_string(generated.output).unwrap();
-        let actual = crate::tests::decode_rendered(&html);
+        let actual = crate::broadcast::tests::decode_rendered(&html);
         let expected: serde_json::Value = serde_json::from_str(include_str!("../tests/expected.json")).unwrap();
         let expected = expected.as_array().unwrap();
         let order = [6, 5, 4, 3, 1, 0, 2];
         assert_eq!(actual, serde_json::Value::Array(order.iter().map(|&i| expected[i].clone()).collect()));
-        let mut records: Vec<_> = [("2026-12-07 23:00:00", "first"), ("", "blank"), ("2026-2-9", "older"), ("2026-12-07", "second"), ("2026-02-30", "invalid"), ("2026-10-01T08:00:00", "middle")]
-            .into_iter().map(|(date, title)| crate::make_record([String::new(), date.into(), title.into(), String::new(), String::new(), String::new(), String::new()])).collect();
-        sort_by_broadcast_date(&mut records);
-        assert_eq!(records.iter().map(|r| r.tt.as_str()).collect::<Vec<_>>(), vec!["first", "second", "middle", "older", "blank", "invalid"]);
-        assert_eq!(broadcast_date_key("2024-02-29"), Some((2024, 2, 29)));
-        assert_eq!(broadcast_date_key("2026-02-29"), None);
     }
     #[test] fn generated_html_includes_favorites_snapshot() {
         let dir = tempfile::tempdir().unwrap();
@@ -429,14 +399,14 @@ mod tests {
         let marker = "<script id=\"favorite-snapshot\" type=\"application/json\">";
         let names: Vec<String> = serde_json::from_str(html.split_once(marker).unwrap().1.split_once("</script>").unwrap().0).unwrap();
         assert_eq!(names, vec![name]);
-        let original = crate::tests::decode_rendered(&html);
+        let original = crate::broadcast::tests::decode_rendered(&html);
         crate::favorites::set(&db, name, false).unwrap();
         crate::favorites::set(&db, "new", true).unwrap();
         generate_with_favorites(&input, true, false, &crate::favorites::list(&db).unwrap()).unwrap();
         let html = fs::read_to_string(&generated.output).unwrap();
         let names: Vec<String> = serde_json::from_str(html.split_once(marker).unwrap().1.split_once("</script>").unwrap().0).unwrap();
         assert_eq!(names, vec!["new"]);
-        assert_eq!(crate::tests::decode_rendered(&html), original);
+        assert_eq!(crate::broadcast::tests::decode_rendered(&html), original);
     }
     #[test] fn startup_favorites_follow_db_without_reconversion() {
         let dir = tempfile::tempdir().unwrap();
@@ -448,9 +418,14 @@ mod tests {
         let generated = generate_with_favorites(&input, false, false, &crate::favorites::list(&db).unwrap()).unwrap();
         let output = generated.output.clone();
         let original_source_stamp = generated.source_stamp.clone();
+        let time = generated.generated_at.clone().unwrap();
+        assert_eq!(time.len(), 19);
+        let mut legacy = serde_json::to_value(&generated).unwrap();
+        legacy.as_object_mut().unwrap().remove("generated_at");
+        assert!(serde_json::from_value::<Generated>(legacy).unwrap().generated_at.is_none());
         let mut config = Config { input: Some(input.clone()), output: Some(output.clone()), generated: Some(generated), ..Config::default() };
         let original = fs::read_to_string(&output).unwrap();
-        let data = crate::archive_server::payload(&original).unwrap();
+        let data = crate::html::payload(&original).unwrap();
         let name = "한글 </script>";
         crate::favorites::set(&db, "old", false).unwrap();
         crate::favorites::set(&db, name, true).unwrap();
@@ -459,18 +434,19 @@ mod tests {
         let db = crate::favorites::connect(&db_path).unwrap();
         let (previous, next) = crate::archive_server::sync_startup_favorites(&output, &db).unwrap().unwrap();
         let updated = fs::read_to_string(&output).unwrap();
-        assert_eq!(updated, crate::render_payload_with_favorites(data, &[name.into()]));
-        assert_eq!(crate::archive_server::payload(&updated).unwrap(), data);
+        assert_eq!(updated, crate::html::render_payload_with_favorites(data, &[name.into()]));
+        assert_eq!(crate::html::payload(&updated).unwrap(), data);
         assert!(config.update_export_stamp(previous.clone(), next.clone()));
         assert_eq!(config.generated.as_ref().unwrap().source_stamp, original_source_stamp);
         assert_eq!(config.generated.as_ref().unwrap().output_stamp, next);
+        assert_eq!(config.generated.as_ref().unwrap().generated_at.as_ref(), Some(&time));
         assert_eq!(config.generated.as_ref().unwrap().bytes, updated.len());
         assert!(!config.update_export_stamp(previous, next.clone()));
         assert!(crate::archive_server::sync_startup_favorites(&output, &db).unwrap().is_none());
         assert_eq!(stamp(&output).unwrap(), next);
         crate::favorites::set(&db, name, false).unwrap();
         assert!(crate::archive_server::sync_startup_favorites(&output, &db).unwrap().is_some());
-        assert_eq!(fs::read_to_string(&output).unwrap(), crate::render_payload(data));
+        assert_eq!(fs::read_to_string(&output).unwrap(), crate::html::render_payload(data));
         // A failed DB read cannot replace the on-disk snapshot with an empty list.
         let before = fs::read(&output).unwrap();
         db.execute_batch("DROP TABLE favorite_actors").unwrap();
@@ -484,8 +460,8 @@ mod tests {
         crate::favorites::set(&db, "new", true).unwrap();
         assert!(crate::archive_server::sync_startup_favorites(&path, &db).is_err());
         assert!(!path.exists());
-        let invalid_payload = crate::render_payload("AAAA");
-        let valid = crate::render_with_favorites(&[], false, &[]).unwrap();
+        let invalid_payload = crate::html::render_payload("AAAA");
+        let valid = crate::html::render_with_favorites(&[], false, &[]).unwrap();
         let bad_snapshot = valid.replace("type=\"application/json\">[]</script>", "type=\"application/json\">{}</script>");
         for invalid in ["<html>unrelated</html>".to_owned(), invalid_payload, bad_snapshot, valid.replace("</html>", "")] {
             fs::write(&path, &invalid).unwrap();
@@ -494,6 +470,35 @@ mod tests {
             assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
             assert_eq!(stamp(&path).unwrap(), before);
         }
+    }
+    #[test]
+    fn preview_cancellation_and_stale_files_preserve_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("preview.xlsx");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/strict_sample.xlsx");
+        fs::copy(&fixture, &input).unwrap();
+        let output = generate(&input, false, false).unwrap().output;
+        let original = fs::read(&output).unwrap();
+        let cancelled = generate_reviewed(&input, &output, true, false, |report| {
+            assert_eq!(report.unwrap().new_count, 2);
+            assert_eq!(fs::read(&output).unwrap(), original);
+            None
+        });
+        assert!(cancelled.unwrap_err().to_string().contains("취소"));
+        assert_eq!(fs::read(&output).unwrap(), original);
+        let stale = generate_reviewed(&input, &output, true, false, |report| {
+            fs::write(&input, "modified").unwrap();
+            Some(report)
+        });
+        assert!(stale.unwrap_err().to_string().contains("XLSX"));
+        assert_eq!(fs::read(&output).unwrap(), original);
+        fs::copy(&fixture, &input).unwrap();
+        let stale = generate_reviewed(&input, &output, true, false, |report| {
+            fs::write(&output, "external").unwrap();
+            Some(report)
+        });
+        assert!(stale.unwrap_err().to_string().contains("HTML"));
+        assert_eq!(fs::read(&output).unwrap(), b"external");
     }
     #[test] fn regeneration_compares_previous_archive() {
         let dir = tempfile::tempdir().unwrap();

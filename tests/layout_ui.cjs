@@ -45,6 +45,20 @@ async function check(browser, managed) {
             assert.equal(await loc('.favorite-star.selected:disabled').count(),50);
             assert.equal(await loc('#favoriteHint').textContent(),'읽기 전용');
         }
+        await loc('[aria-controls="popup-source"]').click();
+        await loc('#all-source').uncheck();
+        await page.keyboard.press('Escape');
+        await loc('[onclick="triggerSearch()"]').click();
+        assert.equal(await page.evaluate('filteredData.length'),100);
+        await loc('[aria-controls="popup-seongwu"]').click();
+        await loc('#search-seongwu').fill('짧은');
+        assert.equal(await loc('#list-seongwu .item-label:visible').count(),1);
+        await loc('#popup-seongwu [onclick="applyPopup()"]').click();
+        await loc('[onclick="resetAllFilters()"]').click();
+        await loc('[aria-controls="popup-seongwu"]').click();
+        assert.equal(await loc('#search-seongwu').inputValue(),'');
+        assert.equal(await loc('#list-seongwu .item-label:visible').count(),2);
+        await page.keyboard.press('Escape');
         await loc('#favoriteFilter').selectOption('*');
         assert.equal(await page.evaluate('filteredData.length'),70);
         await loc('#favoriteFilter').selectOption('');
@@ -87,6 +101,14 @@ async function check(browser, managed) {
         await loc('#themeToggle').click();
         assert.equal(await color(),initialColor);
         await page.evaluate('renderNextBatch()');
+        assert.equal(await loc('#loadStatus').innerText(),'모든 항목을 불러왔습니다.');
+        async function checkTop() {
+            await page.evaluate(()=>window.scrollTo(0,650));
+            await loc('#backToTop').waitFor({state:'visible',timeout:3000});
+            await loc('#backToTop').click();
+            await page.waitForFunction(()=>window.scrollY===0 && document.getElementById('backToTop').hidden);
+        }
+        await checkTop();
         await stableWidth();
         const last=loc('.actor-cell').last();
         const result=await last.evaluate(e=>({width:e.clientWidth,scroll:e.scrollWidth,wrap:getComputedStyle(e).whiteSpace}));
@@ -156,9 +178,11 @@ async function check(browser, managed) {
         await loc('#filterButton').click();
         await loc('#koreanTitleFilter').selectOption('include');
         await loc('#chk-has-link').uncheck();
+        await loc('#chk-has-telegram').uncheck();
         await page.keyboard.press('Escape');
         assert.equal(await loc('#koreanTitleFilter').inputValue(),'all');
         assert(await loc('#chk-has-link').isChecked());
+        assert(await loc('#chk-has-telegram').isChecked());
         await loc('#filterButton').click();
         await loc('#koreanTitleFilter').selectOption('include');
         await loc('#optionsSheet footer button:last-child').click();
@@ -175,6 +199,7 @@ async function check(browser, managed) {
         await page.setViewportSize({width:360,height:500});
         await loc('[onclick="resetAllFilters()"]').click();
         assert.equal(await loc('#tableBody tr').count(),50);
+        await checkTop();
         for (const [modalId,opener] of [['downloadModal','openDownloadModal'],['telegramModal','openTelegramModal']]) {
             await page.evaluate(opener+'(0)');
             const modal=loc('#'+modalId);

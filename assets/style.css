@@ -144,3 +144,12 @@ body:has(#optionsSheet[open], #downloadModal:not(.hidden), #telegramModal:not(.h
     #archiveTable .archive-link-button { padding:5px 6px }
     #favoriteFilter { font-size:14px }
 }
+
+#backToTop {
+    position:fixed; right:max(16px,env(safe-area-inset-right)); bottom:max(16px,env(safe-area-inset-bottom));
+    width:44px; height:44px; z-index:40; border-radius:50%; padding:11px;
+    background:var(--bg); color:var(--link); border:1px solid var(--border); box-shadow:0 2px 8px #0002
+}
+#backToTop:hover { background:var(--hover) }
+#backToTop svg { display:block; width:100%; height:100% }
+#loadStatus { padding-bottom:64px }

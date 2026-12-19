@@ -1,7 +1,6 @@
 //! The EXE-side JSON stores only paths; SQLite owns user data and preferences.
 use serde::{Deserialize, Serialize};
 use std::{error::Error, fs, path::{Component, Path, PathBuf}, sync::Mutex};
-use crate::manager;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 static ACTIVE: Mutex<Option<Paths>> = Mutex::new(None);
@@ -75,7 +74,7 @@ pub fn save(paths: &Paths) -> Result<()> {
     if read_at(&file)? != *active { return Err("다른 곳에서 config.json이 변경되었습니다. 프로그램을 다시 실행하세요.".into()); }
     let mut bytes = serde_json::to_vec_pretty(paths)?;
     bytes.push(b'\n');
-    manager::atomic_write(&file, &bytes, active.is_some())?;
+    crate::files::atomic_write(&file, &bytes, active.is_some())?;
     *active = Some(paths.clone());
     Ok(())
 }

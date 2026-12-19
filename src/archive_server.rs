@@ -3,40 +3,30 @@ use std::{error::Error, fs, io::Read, path::Path, sync::{Arc, Mutex, atomic::{At
 use tiny_http::{Header, Method, Request, Response, Server};
 use serde::Deserialize;
 use crate::{favorites, history, manager};
-const START: &str = "<script id=\"archive-data\" type=\"application/octet-stream\">";
-pub(crate) fn payload(html: &str) -> Result<&str, &'static str> {
-    let p = html.split_once(START).and_then(|(_, s)| s.split_once("</script>")).map(|(s, _)| s).ok_or("지원되는 압축 HTML이 아닙니다. HTML을 수동으로 다시 생성하세요.")?;
-    if p.is_empty() || p.len() % 4 != 0 || !p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')) { return Err("압축 데이터 형식 오류"); }
-    Ok(p)
-}
+use crate::html::{payload, START};
 // Read only actor names from the same compressed archive the browser uses.
 #[cfg(any(windows, test))]
 pub fn actor_names(path: &Path) -> Result<Vec<String>, Box<dyn Error>> {
-    use base64::{engine::general_purpose::STANDARD, Engine as _};
     use std::collections::BTreeSet;
     #[derive(Deserialize)]
     struct Actor { sw: String }
-    let html = fs::read_to_string(path)?;
-    let bytes = STANDARD.decode(payload(&html)?)?;
-    drop(html);
-    let reader = std::io::BufReader::new(flate2::read::GzDecoder::new(bytes.as_slice()));
-    let actors: Vec<Actor> = serde_json::from_reader(reader)?;
+    let actors: Vec<Actor> = crate::html::read_records(path)?;
     Ok(actors.into_iter().map(|a| a.sw).filter(|name| !name.trim().is_empty()).collect::<BTreeSet<_>>().into_iter().collect())
 }
 // Both export paths check for external changes before atomic replacement.
-fn replace_export(path: &Path, previous: &manager::Stamp, html: &str) -> Result<manager::Stamp, Box<dyn Error>> {
-    if &manager::stamp(path)? != previous { return Err("저장 중 HTML이 변경되었습니다.".into()); }
-    manager::atomic_write(path, html.as_bytes(), true)?;
-    Ok(manager::stamp(path)?)
+fn replace_export(path: &Path, previous: &crate::files::Stamp, html: &str) -> Result<crate::files::Stamp, Box<dyn Error>> {
+    if &crate::files::stamp(path)? != previous { return Err("저장 중 HTML이 변경되었습니다.".into()); }
+    crate::files::atomic_write(path, html.as_bytes(), true)?;
+    Ok(crate::files::stamp(path)?)
 }
 
 #[cfg(any(windows, test))]
 const SNAPSHOT: &str = "<script id=\"favorite-snapshot\" type=\"application/json\">";
 
 #[cfg(any(windows, test))]
-pub fn sync_startup_favorites(path: &Path, db: &rusqlite::Connection) -> Result<Option<(manager::Stamp, manager::Stamp)>, Box<dyn Error>> {
+pub fn sync_startup_favorites(path: &Path, db: &rusqlite::Connection) -> Result<Option<(crate::files::Stamp, crate::files::Stamp)>, Box<dyn Error>> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
-    let previous = manager::stamp(path)?;
+    let previous = crate::files::stamp(path)?;
     let mut html = fs::read_to_string(path)?;
     let names = favorites::list(db)?;
     let (before, tail) = html.split_once(SNAPSHOT).ok_or("즐겨찾기 복사본이 없는 HTML입니다. 수동 저장을 이용하세요.")?;
@@ -49,22 +39,21 @@ pub fn sync_startup_favorites(path: &Path, db: &rusqlite::Connection) -> Result<
     if old_names == names { return Ok(None); }
     // Validate the compressed record array before changing an existing file.
     let bytes = STANDARD.decode(data)?;
-    let reader = std::io::BufReader::new(flate2::read::GzDecoder::new(bytes.as_slice()));
-    serde_json::from_reader::<_, Vec<serde::de::IgnoredAny>>(reader)?;
+    crate::html::decode_records::<serde::de::IgnoredAny>(&bytes)?;
     let start = before.len() + SNAPSHOT.len();
     let end = start + old.len();
-    html.replace_range(start..end, &crate::favorite_snapshot(&names));
+    html.replace_range(start..end, &crate::html::favorite_snapshot(&names));
     let next = replace_export(path, &previous, &html)?;
     Ok(Some((previous, next)))
 }
 
-struct ExportState { path: std::path::PathBuf, stamp: manager::Stamp, pending: Option<(manager::Stamp, manager::Stamp)> }
+struct ExportState { path: std::path::PathBuf, stamp: crate::files::Stamp, pending: Option<(crate::files::Stamp, crate::files::Stamp)> }
 impl ExportState {
     fn save(&mut self, db: &rusqlite::Connection) -> Result<Vec<String>, Box<dyn Error>> {
-        if manager::stamp(&self.path)? != self.stamp { return Err("HTML이 외부에서 변경되었습니다. 아카이브를 다시 여세요.".into()); }
+        if crate::files::stamp(&self.path)? != self.stamp { return Err("HTML이 외부에서 변경되었습니다. 아카이브를 다시 여세요.".into()); }
         let old = fs::read_to_string(&self.path)?;
         let names = favorites::list(db)?;
-        let html = crate::render_payload_with_favorites(payload(&old)?, &names);
+        let html = crate::html::render_payload_with_favorites(payload(&old)?, &names);
         let next = replace_export(&self.path, &self.stamp, &html)?;
         let previous = self.pending.take().map(|(first, _)| first).unwrap_or_else(|| self.stamp.clone());
         self.pending = Some((previous, next.clone()));
@@ -76,7 +65,7 @@ pub struct Session { pub url: String, stop: Arc<AtomicBool>, alive: Arc<AtomicBo
 impl Session {
     pub fn alive(&self) -> bool { self.alive.load(Ordering::Acquire) }
     #[cfg(windows)]
-    pub fn take_export(&self) -> Option<(manager::Stamp, manager::Stamp)> { self.export.try_lock().ok()?.pending.take() }
+    pub fn take_export(&self) -> Option<(crate::files::Stamp, crate::files::Stamp)> { self.export.try_lock().ok()?.pending.take() }
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Release);
         // Wait only for an active file save, not an unrelated HTTP request.
@@ -84,12 +73,12 @@ impl Session {
     }
     pub fn start(path: &Path, db_path: &Path) -> Result<Self, Box<dyn Error>> {
         // Reuse data from v1.1+ generated HTML, but never run its arbitrary scripts.
-        let stamp = manager::stamp(path)?;
+        let stamp = crate::files::stamp(path)?;
         let old = fs::read_to_string(path)?;
-        if manager::stamp(path)? != stamp { return Err("HTML이 변경되었습니다. 다시 여세요.".into()); }
+        if crate::files::stamp(path)? != stamp { return Err("HTML이 변경되었습니다. 다시 여세요.".into()); }
         let export = Arc::new(Mutex::new(ExportState { path: path.to_owned(), stamp, pending: None }));
         let writer = export.clone();
-        let html = crate::render_payload(payload(&old)?).into_bytes();
+        let html = crate::html::render_payload(payload(&old)?).into_bytes();
         drop(old); // Release the old large HTML before starting the server.
         let db = favorites::connect(db_path)?;
         manager::init_settings(&db)?;
@@ -211,9 +200,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("archive.html");
         let records: Vec<_> = ["Z", "A", "Z", "", "성우 ' A", "a"].into_iter().map(|name| {
-            crate::make_record([name.into(), String::new(), String::new(), String::new(), String::new(), String::new(), String::new()])
+            crate::broadcast::make_record([name.into(), String::new(), String::new(), String::new(), String::new(), String::new(), String::new()])
         }).collect();
-        fs::write(&path, crate::render(&records, false).unwrap()).unwrap();
+        fs::write(&path, crate::html::render(&records, false).unwrap()).unwrap();
         assert_eq!(actor_names(&path).unwrap(), vec!["A", "Z", "a", "성우 ' A"]);
         fs::write(&path, "<html>bad</html>").unwrap();
         assert!(actor_names(&path).is_err());
@@ -290,7 +279,7 @@ mod tests {
             let mut out=Vec::new();stream.read_to_end(&mut out).unwrap();decode_test_response(&out)
         }
         let dir=tempfile::tempdir().unwrap();let p=dir.path().join("old.html");let db=dir.path().join("user_data.db");
-        let expected_html = crate::render(&[],false).unwrap();
+        let expected_html = crate::html::render(&[],false).unwrap();
         fs::write(&p,&expected_html).unwrap();
         let session=Session::start(&p,&db).unwrap();
         let (host,path)=session.url.strip_prefix("http://").unwrap().split_once('/').unwrap();

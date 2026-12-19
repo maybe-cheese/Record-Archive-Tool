@@ -382,7 +382,15 @@ document.addEventListener("DOMContentLoaded", async function() {
         initFilterLists();
         await Promise.all([initFavorites(), initHistory()]);
         triggerSearch();
+        const topButton = document.getElementById('backToTop');
+        const updateTopButton = () => { topButton.hidden = window.scrollY < 400; };
+        topButton.onclick = () => {
+            window.scrollTo(0, 0);
+            document.getElementById('themeToggle').focus({preventScroll:true});
+        };
+        updateTopButton();
         window.addEventListener('scroll', () => {
+            updateTopButton();
             if (!modalReturnFocus && (window.innerHeight + window.scrollY) >= document.body.offsetHeight - 300) {
                 renderNextBatch();
             }
@@ -403,7 +411,7 @@ function initFilterLists() {
         if(item.sc) scSet.add(item.sc);
     });
     buildCheckboxList('seongwu', Array.from(swSet).sort());
-    buildCheckboxList('date', Array.from(dtSet).sort().reverse());
+    buildCheckboxList('date', Array.from(dtSet).sort((a,b) => compareDates(a,b,'desc')));
     buildCheckboxList('source', Array.from(scSet).sort());
 }
 
@@ -456,6 +464,12 @@ function broadcastDateKey(text) {
     if (!y || !d || d > (days[month - 1] || 0)) return '';
     return `${m[1]}-${String(month).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
 }
+// Keep invalid dates last and preserve the original order within a broadcast day.
+function compareDates(a, b, order) {
+    const x = broadcastDateKey(a), y = broadcastDateKey(b);
+    if (!x || !y) return Number(!x) - Number(!y);
+    return (x < y ? -1 : x > y ? 1 : 0) * (order === 'asc' ? 1 : -1);
+}
 function localDateText(date) {
     return `${String(date.getFullYear()).padStart(4,'0')}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
 }
@@ -481,7 +495,7 @@ function applyDateRange() {
     }
     dateStart = start.value; dateEnd = end.value;
     dateRangeMessage(dateStart || dateEnd ? `적용: ${dateStart || '제한 없음'} ~ ${dateEnd || '제한 없음'}` : '');
-    if (!filterDraft) { triggerSearch(); closeAllPopups(); }
+    if (!filterDraft) applyPopup();
     return true;
 }
 function clearDateRange() {
@@ -494,6 +508,7 @@ let filterDraft = null;
 let currentSort = '';
 
 function openSheet(type) {
+    closeAllPopups();
     const sheet = document.getElementById('optionsSheet');
     const filters = document.getElementById('sheetFilters');
     const sort = document.getElementById('sortChoice');
@@ -507,7 +522,7 @@ function openSheet(type) {
         // Move the existing controls so checkbox lists and handlers have a single owner.
         const slots = [];
         for (const [id, label] of [['popup-seongwu','스트리머'], ['popup-date','방송 날짜'],
-            ['popup-source','출처'], ['koreanTitleFilter','한글 제목'], ['popup-link','다운로드 링크']]) {
+            ['popup-source','출처'], ['koreanTitleFilter','한글 제목'], ['popup-link','MEGA · Telegram']]) {
             const node = document.getElementById(id);
             const marker = document.createComment(id);
             node.before(marker);
@@ -564,6 +579,7 @@ function finishSheet(apply) {
 
 function triggerSearch() {
     if (filterDraft) return;
+    if (popupDraft) closeAllPopups();
     let globalKw = document.getElementById('globalSearch').value.toLowerCase().trim();
     const koreanFilter = document.getElementById('koreanTitleFilter').value;
     let selectedSw = new Set(Array.from(document.querySelectorAll('.chk-seongwu:checked')).map(c => c.value));
@@ -575,6 +591,9 @@ function triggerSearch() {
 
     let hasLinkChecked = document.getElementById('chk-has-link')?.checked ?? true;
     let noLinkChecked = document.getElementById('chk-no-link')?.checked ?? true;
+
+    const hasTelegram = document.getElementById('chk-has-telegram')?.checked ?? true;
+    const noTelegram = document.getElementById('chk-no-telegram')?.checked ?? true;
 
     filteredData = rawData.filter(item => {
         if (favoriteMode === "*" && !favoriteNames.has(item.sw)) return false;
@@ -589,7 +608,8 @@ function triggerSearch() {
             if (!day || (dateStart && day < dateStart) || (dateEnd && day > dateEnd)) return false;
         }
         let matchSc = allScChecked || selectedSc.has(item.sc);
-        let matchLink = (item.hl && hasLinkChecked) || (!item.hl && noLinkChecked);
+        const matchLink = (item.lk.length ? hasLinkChecked : noLinkChecked)
+            && (item.tg?.length ? hasTelegram : noTelegram);
         let matchKw = true;
 
         if (globalKw) {
@@ -607,7 +627,7 @@ function triggerSearch() {
 
     for (const button of document.querySelectorAll('[aria-controls^="popup-"]')) {
         const active = {'popup-seongwu': !allSwChecked, 'popup-date': !allDtChecked || dateStart || dateEnd,
-            'popup-source': !allScChecked, 'popup-link': !hasLinkChecked || !noLinkChecked}[button.getAttribute('aria-controls')];
+            'popup-source': !allScChecked, 'popup-link': !hasLinkChecked || !noLinkChecked || !hasTelegram || !noTelegram}[button.getAttribute('aria-controls')];
         button.classList.toggle('filter-active', Boolean(active));
         button.title = active ? '필터 적용됨' : '정렬 및 필터';
     }
@@ -650,7 +670,8 @@ function renderNextBatch() {
 
     document.getElementById('tableBody').appendChild(fragment);
     renderedCount += nextBatch.length;
-    document.getElementById('loadStatus').innerText = `표시 중: ${renderedCount.toLocaleString()} / ${filteredData.length.toLocaleString()}개 (스크롤을 내리면 추가로 표시됩니다)`;
+    document.getElementById('loadStatus').innerText = renderedCount === filteredData.length
+        ? '모든 항목을 불러왔습니다.' : `표시 중: ${renderedCount.toLocaleString()} / ${filteredData.length.toLocaleString()}개 (스크롤을 내리면 추가로 표시됩니다)`;
 }
 
 function modalBroadcast(id, item, count) {
@@ -810,6 +831,7 @@ function closeModal(e) { hideLinkModal('downloadModal', e); }
 function sortTable(key, order) {
     currentSort = key + ' ' + order;
     filteredData.sort((a, b) => {
+        if (key === 'dt') return compareDates(a.dt, b.dt, order);
         let valA = a[key] || '';
         let valB = b[key] || '';
         if (order === 'asc') return valA.localeCompare(valB, 'ko', {numeric: true});
@@ -838,12 +860,22 @@ async function toggleTheme() {
     } finally { button.disabled = false; }
 }
 
+let popupDraft = null;
+function applyPopup() {
+    popupDraft = null;
+    closeAllPopups();
+    triggerSearch();
+}
+
 function togglePopup(e, type) {
     e.stopPropagation();
     let pop = document.getElementById('popup-' + type);
     let isVisible = pop.style.display === 'block';
     closeAllPopups();
     if (!isVisible) {
+        const status = document.getElementById('date-range-status');
+        popupDraft = {type, status:status.textContent, error:status.classList.contains('date-error'),
+            inputs:[...pop.querySelectorAll('input')].map(node => ({node, value:node.value, checked:node.checked}))};
         const button = e.currentTarget;
         const rect = button.getBoundingClientRect();
         pop.style.display = 'block';
@@ -854,6 +886,16 @@ function togglePopup(e, type) {
 }
 
 function closeAllPopups() {
+    if (popupDraft) {
+        const {type, inputs, status, error} = popupDraft;
+        popupDraft = null;
+        for (const {node, value, checked} of inputs) {
+            if (node.type === 'checkbox') node.checked = checked;
+            else node.value = value;
+        }
+        if (type !== 'link') filterCheckboxes(type);
+        if (type === 'date') dateRangeMessage(status, error);
+    }
     document.querySelectorAll('.excel-popup').forEach(p => p.style.display = 'none');
     document.querySelectorAll('[aria-controls^="popup-"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
 }
@@ -876,6 +918,7 @@ function toggleSelectAll(type, checked) {
 }
 
 function resetAllFilters() {
+    closeAllPopups();
     currentSort = '';
     dateStart = dateEnd = '';
     document.getElementById('date-start').value = '';
@@ -886,10 +929,16 @@ function resetAllFilters() {
     document.getElementById('globalSearch').value = "";
     document.getElementById('koreanTitleFilter').value = 'all';
     ['seongwu', 'date', 'source'].forEach(type => {
+        document.getElementById('search-' + type).value = '';
+        filterCheckboxes(type);
         document.querySelectorAll('.chk-' + type).forEach(c => c.checked = true);
         let allBox = document.getElementById('all-' + type);
         if(allBox) allBox.checked = true;
     });
+    for (const id of ['chk-has-telegram','chk-no-telegram']) {
+        const box = document.getElementById(id);
+        if (box) box.checked = true;
+    }
     let hasLinkBox = document.getElementById('chk-has-link');
     let noLinkBox = document.getElementById('chk-no-link');
     if(hasLinkBox) hasLinkBox.checked = true;
