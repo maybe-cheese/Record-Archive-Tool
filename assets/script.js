@@ -625,9 +625,16 @@ function triggerSearch() {
         return matchSw && matchDt && matchSc && matchLink && matchKw;
     });
 
+    const activeFilters = {
+        'popup-seongwu': !allSwChecked,
+        'popup-date': Boolean(!allDtChecked || dateStart || dateEnd),
+        'popup-source': !allScChecked,
+        'popup-link': !hasLinkChecked || !noLinkChecked || !hasTelegram || !noTelegram
+    };
+    const count = Object.values(activeFilters).filter(Boolean).length + Number(koreanFilter !== 'all');
+    document.getElementById('filterButton').textContent = count ? `필터 (${count})` : '필터';
     for (const button of document.querySelectorAll('[aria-controls^="popup-"]')) {
-        const active = {'popup-seongwu': !allSwChecked, 'popup-date': !allDtChecked || dateStart || dateEnd,
-            'popup-source': !allScChecked, 'popup-link': !hasLinkChecked || !noLinkChecked || !hasTelegram || !noTelegram}[button.getAttribute('aria-controls')];
+        const active = activeFilters[button.getAttribute('aria-controls')];
         button.classList.toggle('filter-active', Boolean(active));
         button.title = active ? '필터 적용됨' : '정렬 및 필터';
     }
@@ -831,7 +838,7 @@ function closeModal(e) { hideLinkModal('downloadModal', e); }
 function sortTable(key, order) {
     currentSort = key + ' ' + order;
     filteredData.sort((a, b) => {
-        if (key === 'dt') return compareDates(a.dt, b.dt, order);
+        if (key === 'dt') return compareDates(a.dt, b.dt, order) || rowIndices.get(a) - rowIndices.get(b);
         let valA = a[key] || '';
         let valB = b[key] || '';
         if (order === 'asc') return valA.localeCompare(valB, 'ko', {numeric: true});
@@ -927,6 +934,7 @@ function resetAllFilters() {
     favoriteMode = "";
     document.getElementById("favoriteFilter").value = "";
     document.getElementById('globalSearch').value = "";
+    if (searchMode !== 'AND') toggleSearchMode();
     document.getElementById('koreanTitleFilter').value = 'all';
     ['seongwu', 'date', 'source'].forEach(type => {
         document.getElementById('search-' + type).value = '';

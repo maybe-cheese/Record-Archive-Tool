@@ -45,6 +45,16 @@ async function check(browser, managed) {
             assert.equal(await loc('.favorite-star.selected:disabled').count(),50);
             assert.equal(await loc('#favoriteHint').textContent(),'읽기 전용');
         }
+        for (const order of ['asc','desc']) {
+            assert(await page.evaluate(order => {
+                sortTable('sw', 'asc');
+                if (filteredData[0] === rawData[0]) sortTable('sw', 'desc');
+                if (filteredData[0] === rawData[0]) return false;
+                sortTable('dt', order);
+                return filteredData.every((item, i) => item === rawData[i]);
+            }, order));
+        }
+        await loc('[onclick="resetAllFilters()"]').click();
         await loc('[aria-controls="popup-source"]').click();
         await loc('#all-source').uncheck();
         await page.keyboard.press('Escape');
@@ -183,13 +193,18 @@ async function check(browser, managed) {
         assert.equal(await loc('#koreanTitleFilter').inputValue(),'all');
         assert(await loc('#chk-has-link').isChecked());
         assert(await loc('#chk-has-telegram').isChecked());
+        assert.equal(await loc('#filterButton').textContent(), '필터');
         await loc('#filterButton').click();
         await loc('#koreanTitleFilter').selectOption('include');
+        await loc('#chk-has-link').uncheck();
+        await loc('#chk-has-telegram').uncheck();
         await loc('#optionsSheet footer button:last-child').click();
+        assert.equal(await loc('#filterButton').textContent(), '필터 (2)');
         assert.equal(await loc('#tableBody tr').count(),0);
         await loc('#filterButton').click();
         await loc('#clearSheet').click();
         await loc('#optionsSheet footer button:last-child').click();
+        assert.equal(await loc('#filterButton').textContent(), '필터');
         await loc('#sortButton').click();
         await loc('#sortChoice').selectOption('sw desc');
         await loc('#optionsSheet footer button:last-child').click();
@@ -197,7 +212,11 @@ async function check(browser, managed) {
         await stableWidth();
         assert.equal(await page.evaluate('currentSort'),'sw desc');
         await page.setViewportSize({width:360,height:500});
+        await loc('#searchModeBtn').click();
+        assert.equal(await page.evaluate('searchMode'), 'OR');
         await loc('[onclick="resetAllFilters()"]').click();
+        assert.equal(await page.evaluate('searchMode'), 'AND');
+        assert.equal(await loc('#modeText').innerText(), 'AND (모두 포함)');
         assert.equal(await loc('#tableBody tr').count(),50);
         await checkTop();
         for (const [modalId,opener] of [['downloadModal','openDownloadModal'],['telegramModal','openTelegramModal']]) {
