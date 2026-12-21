@@ -1,4 +1,4 @@
-THIRD-PARTY LICENSES — Record Archive Tool v1.0.0
+THIRD-PARTY LICENSES — Record Archive Tool
 
 Windows x64 (x86_64-pc-windows-msvc)
 
