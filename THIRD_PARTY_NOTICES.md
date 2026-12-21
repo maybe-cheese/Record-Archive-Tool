@@ -1,6 +1,6 @@
 # 제3자 라이선스 고지
 
-Record Archive Tool v1.0.0 · Windows x64
+Record Archive Tool · Windows x64
 
 Record Archive Tool의 자체 소스코드는 [MIT 라이선스](LICENSE)를 따릅니다. 제3자 구성 요소에는 각각의 저작권과 라이선스 조건이 적용되며, 프로젝트의 MIT 라이선스가 이를 대체하지 않습니다.
 
